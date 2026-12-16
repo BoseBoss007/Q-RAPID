@@ -154,15 +154,17 @@ def generate_trace(
                 mult *= shock_mult
             price_path[t, j] = mult
 
-    # External load arriving per tick (Poisson external jobs * log-normal duration) (§8.2)
+    # External load arriving per tick (Poisson external jobs * log-normal duration, mean = ext_dur_mean ticks) (§8.2)
     ext_load = np.zeros((horizon, n_backends), dtype=np.float64)
+    ext_sigma = 0.4
     for j, spec in enumerate(catalog):
         if spec.ext_load_rate <= 0.0:
             continue
+        mu_dur = math.log(max(1e-3, spec.ext_dur_mean)) - 0.5 * (ext_sigma ** 2)
         for t in range(horizon):
             n_ext = int(trace_rng.poisson(spec.ext_load_rate))
             if n_ext > 0:
-                durs = trace_rng.lognormal(mean=math.log(max(1e-3, spec.ext_dur_mean)), sigma=0.4, size=n_ext)
+                durs = trace_rng.lognormal(mean=mu_dur, sigma=ext_sigma, size=n_ext)
                 ext_load[t, j] = float(np.sum(durs))
 
     # Drift OU normal innovations (T, M, 3)

@@ -35,6 +35,14 @@ from qrapid.envs.noise import (
 if TYPE_CHECKING:
     from qrapid.envs.traces import ScenarioTrace
 
+# Depth-100 reference circuit for BackendObs (§6.2, f2q = 0.35 midpoint of §7.3 U(0.2, 0.5))
+REF_CIRCUIT_N: int = 6
+REF_CIRCUIT_DEPTH: int = 100
+REF_CIRCUIT_F2Q: float = 0.35
+REF_CIRCUIT_N2Q: int = round(REF_CIRCUIT_F2Q * REF_CIRCUIT_DEPTH * REF_CIRCUIT_N / 2.0)  # 105
+REF_CIRCUIT_N1Q: int = REF_CIRCUIT_DEPTH * REF_CIRCUIT_N - 2 * REF_CIRCUIT_N2Q  # 390
+REF_CIRCUIT_SHOTS: int = 4096
+
 
 def load_catalog(path: str | Path) -> list[BackendSpec]:
     """Load backend catalogue YAML and validate provenance labels on every entry (§8.1)."""
@@ -245,6 +253,9 @@ class BackendModel:
         self.energy_price = float(energy_price)
         self.state = _init_backend_state(spec, err_rel_sigma=self.err_rel_sigma)
 
+        # Hidden per-slot external-busy finish ticks (drains at spec.slots rate; never exposed to agents)
+        self._ext_slot_free_at: list[float] = [0.0] * spec.slots
+
         # 1-tick lag buffers for monitor observations (§8.2)
         self._prev_true_errs: tuple[float, float, float] = (spec.p1q, spec.p2q, spec.p_ro)
         self._prev_true_wait: float = 0.0
@@ -252,13 +263,17 @@ class BackendModel:
 
     def reset(self) -> None:
         self.state = _init_backend_state(self.spec, err_rel_sigma=self.err_rel_sigma)
+        self._ext_slot_free_at = [0.0] * self.spec.slots
         self._prev_true_errs = (self.spec.p1q, self.spec.p2q, self.spec.p_ro)
         self._prev_true_wait = 0.0
         self._prev_price_mult = 1.0
 
     def _true_wait_ticks(self, now: int) -> float:
-        earliest_slot = min(self.state.slot_free_at) if self.state.slot_free_at else float(now)
-        return max(0.0, earliest_slot - float(now)) + self.state.ext_backlog_ticks
+        slot_waits = [
+            max(0.0, max(s_q, s_ext) - float(now))
+            for s_q, s_ext in zip(self.state.slot_free_at, self._ext_slot_free_at)
+        ]
+        return min(slot_waits) if slot_waits else 0.0
 
     def step(self, tick: int, trace: ScenarioTrace, idx: int) -> None:
         """Advance hidden truth and lagged monitor estimates by one tick using trace exogenous events."""
@@ -275,9 +290,24 @@ class BackendModel:
         if tick < trace.price_path.shape[0]:
             self.state.price_mult = float(trace.price_path[tick, idx])
 
-        # Hidden external backlog
+        # Hidden external backlog distributed across physical slots (drains at spec.slots rate, no double-count)
         ext_arr = float(trace.ext_load[tick, idx]) if tick < trace.ext_load.shape[0] else 0.0
-        self.state.ext_backlog_ticks = max(0.0, self.state.ext_backlog_ticks - 1.0) + ext_arr
+        if ext_arr > 0.0 and self._ext_slot_free_at:
+            mean_dur = max(0.1, float(self.spec.ext_dur_mean))
+            n_chunks = max(1, min(self.spec.slots * 8, int(round(ext_arr / mean_dur))))
+            chunk_dur = ext_arr / float(n_chunks)
+            for _ in range(n_chunks):
+                s_idx = min(
+                    range(self.spec.slots),
+                    key=lambda s: max(float(tick), self._ext_slot_free_at[s]),
+                )
+                base_free = max(float(tick), self._ext_slot_free_at[s_idx])
+                self._ext_slot_free_at[s_idx] = base_free + chunk_dur
+
+        rem_ext_per_slot = [max(0.0, t - float(tick)) for t in self._ext_slot_free_at]
+        self.state.ext_backlog_ticks = (
+            sum(rem_ext_per_slot) / float(len(rem_ext_per_slot)) if rem_ext_per_slot else 0.0
+        )
 
         # OU calibration drift + periodic recalibration sawtooth (§8.2)
         params = trace.scenario_params
@@ -365,15 +395,14 @@ class BackendModel:
         q_sig = self.state.queue_sigma_ticks if monitor_on else self.spec.queue_sigma_obs
         price_o = self.state.price_est if monitor_on else 1.0
 
-        # Reference 6-qubit circuit for backend observation slots
-        n_ref, d_ref, n1_ref, n2_ref, shots_ref = 6, 50, 200, 50, 4096
-        rho_ref = routing_overhead(self.spec.topology, n_ref, self.spec.n_qubits)
+        # Depth-100 reference circuit for backend observation slots (§6.2)
+        rho_ref = routing_overhead(self.spec.topology, REF_CIRCUIT_N, self.spec.n_qubits)
         kg_ref = gate_set_factor(self.spec)
         f_ref = circuit_fidelity(
-            n_qubits=n_ref,
-            n_1q=n1_ref,
-            n_2q=n2_ref,
-            depth=d_ref,
+            n_qubits=REF_CIRCUIT_N,
+            n_1q=REF_CIRCUIT_N1Q,
+            n_2q=REF_CIRCUIT_N2Q,
+            depth=REF_CIRCUIT_DEPTH,
             p1q=p1q_o,
             p2q=p2q_o,
             p_ro=pro_o,
@@ -382,10 +411,10 @@ class BackendModel:
             max_depth=self.spec.max_depth,
         )
         f_sig = fidelity_sigma_delta_method(
-            n_qubits=n_ref,
-            n_1q=n1_ref,
-            n_2q=n2_ref,
-            depth=d_ref,
+            n_qubits=REF_CIRCUIT_N,
+            n_1q=REF_CIRCUIT_N1Q,
+            n_2q=REF_CIRCUIT_N2Q,
+            depth=REF_CIRCUIT_DEPTH,
             p1q=p1q_o,
             p2q=p2q_o,
             p_ro=pro_o,
@@ -394,7 +423,7 @@ class BackendModel:
             err_rel_sigma=err_sig,
             max_depth=self.spec.max_depth,
         )
-        exec_ref = float(shots_ref) * self.spec.t_shot_s * (1.0 + d_ref / 200.0)
+        exec_ref = float(REF_CIRCUIT_SHOTS) * self.spec.t_shot_s * (1.0 + float(REF_CIRCUIT_DEPTH) / 200.0)
         energy_ref = exec_ref * self.spec.energy_per_s
         free_slots = sum(1 for t in self.state.slot_free_at if t <= float(now_tick))
 
@@ -436,11 +465,13 @@ class BackendModel:
         )
 
     def commit(self, job: Job, start: float, noise_seed: int) -> ExecutionRecord:
-        """Execute job on earliest free slot using hidden true noise & execution variance (§8.2, §14.14)."""
+        """Execute job on earliest free physical slot using hidden true noise & execution variance (§8.2, §14.14)."""
         rng_exec = make_rng(noise_seed)
-        slot_idx = int(np.argmin(self.state.slot_free_at))
-        slot_avail = float(self.state.slot_free_at[slot_idx])
-        actual_start = max(float(start), slot_avail) + self.state.ext_backlog_ticks
+        slot_idx = min(
+            range(self.spec.slots),
+            key=lambda s: max(float(start), self.state.slot_free_at[s], self._ext_slot_free_at[s]),
+        )
+        actual_start = max(float(start), self.state.slot_free_at[slot_idx], self._ext_slot_free_at[slot_idx])
 
         tau = math.exp(float(rng_exec.normal(0.0, self.spec.exec_sigma))) if self.spec.exec_sigma > 0.0 else 1.0
         base_exec_s = float(job.shots) * self.spec.t_shot_s * (1.0 + float(job.depth) / 200.0)

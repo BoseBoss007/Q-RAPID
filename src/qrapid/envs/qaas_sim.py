@@ -261,18 +261,31 @@ class QaaSSimulator:
             if job.job_id not in queue_by_id:
                 raise ContractError(f"Job {job.job_id} is not in simulator queue.")
 
-        # Verify per-round slot capacity and backend validity before committing
+        # Verify per-round slot capacity, backend validity, and structural compatibility before committing
         round_counts: dict[int, int] = {}
-        for _, b_idx in assignments:
+        for job, b_idx in assignments:
             if not (0 <= b_idx < len(self._models)):
                 raise ContractError(f"Invalid backend_idx {b_idx}.")
             model = self._models[b_idx]
+            spec = model.spec
             if not model.state.provisioned or not model.state.available:
-                raise ContractError(f"Backend {b_idx} ({model.spec.name}) is not provisioned/available.")
-            round_counts[b_idx] = round_counts.get(b_idx, 0) + 1
-            if round_counts[b_idx] > model.spec.slots:
+                raise ContractError(f"Backend {b_idx} ({spec.name}) is not provisioned/available.")
+            if job.n_qubits > spec.n_qubits:
                 raise ContractError(
-                    f"Backend {b_idx} ({model.spec.name}) assigned {round_counts[b_idx]} jobs > {model.spec.slots} slots."
+                    f"Job {job.job_id} ({job.n_qubits}q) exceeds backend {spec.name} ({spec.n_qubits}q)."
+                )
+            if spec.max_depth is not None and job.depth > spec.max_depth:
+                raise ContractError(
+                    f"Job {job.job_id} depth {job.depth} exceeds backend {spec.name} max_depth {spec.max_depth}."
+                )
+            if spec.kind == "classical" and not (job.classical_ok and job.n_qubits <= 12):
+                raise ContractError(
+                    f"Job {job.job_id} is not eligible for classical backend {spec.name}."
+                )
+            round_counts[b_idx] = round_counts.get(b_idx, 0) + 1
+            if round_counts[b_idx] > spec.slots:
+                raise ContractError(
+                    f"Backend {b_idx} ({spec.name}) assigned {round_counts[b_idx]} jobs > {spec.slots} slots."
                 )
 
         records: list[ExecutionRecord] = []
@@ -321,7 +334,12 @@ class QaaSSimulator:
         return records
 
     def _can_finish_before_deadline_if_idle(self, job: Job, from_tick: int) -> bool:
-        """Check whether at least one catalogue-compatible backend could finish job by deadline if idle (§7.7)."""
+        """Check whether at least one catalogue-compatible backend could finish job by deadline if idle (§7.7).
+
+        Uses nominal catalogue pricing (price_mult = 1.0) and unperturbed execution duration (tau = 1.0)
+        so temporary price shocks do not spuriously expire nominally affordable queued jobs, while jobs
+        whose nominal execution cost exceeds budget on every compatible backend expire immediately.
+        """
         for spec in self.catalog:
             if job.n_qubits > spec.n_qubits:
                 continue
@@ -329,11 +347,11 @@ class QaaSSimulator:
                 continue
             if spec.kind == "classical" and not (job.classical_ok and job.n_qubits <= 12):
                 continue
-            min_exec_s = float(job.shots) * spec.t_shot_s * (1.0 + float(job.depth) / 200.0)
-            min_cost = min_exec_s * spec.price_per_s * 0.5
-            if min_cost > job.budget:
+            nominal_exec_s = float(job.shots) * spec.t_shot_s * (1.0 + float(job.depth) / 200.0)
+            nominal_cost = nominal_exec_s * spec.price_per_s
+            if nominal_cost > job.budget:
                 continue
-            if float(from_tick) + min_exec_s / float(TICK_SECONDS) <= float(job.deadline_tick):
+            if float(from_tick) + nominal_exec_s / float(TICK_SECONDS) <= float(job.deadline_tick):
                 return True
         return False
 

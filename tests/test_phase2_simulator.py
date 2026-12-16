@@ -22,11 +22,22 @@ from qrapid.core.config import load_config
 from qrapid.core.errors import ContractError
 from qrapid.core.seeding import make_rng
 from qrapid.core.types import BackendSpec, ChanceConfig, FeedbackMask, Job
-from qrapid.envs.backends import BackendModel, estimate_option_from_state, load_catalog
+from qrapid.envs.backends import (
+    REF_CIRCUIT_DEPTH,
+    REF_CIRCUIT_N,
+    REF_CIRCUIT_N1Q,
+    REF_CIRCUIT_N2Q,
+    REF_CIRCUIT_SHOTS,
+    BackendModel,
+    estimate_option_from_state,
+    load_catalog,
+)
 from qrapid.envs.noise import (
     circuit_fidelity,
+    fidelity_sigma_delta_method,
     gate_set_factor,
     routing_overhead,
+    sample_realised_fidelity,
     step_ou_drift,
     topology_edge_count,
     validate_provenance,
@@ -375,3 +386,303 @@ def test_catalog_provenance_labels() -> None:
         for spec in cat:
             validate_provenance(spec)
             assert all(v == "synthetic" for v in spec.provenance.values())
+
+
+@pytest.mark.gate2
+def test_reference_circuit_depth_100_and_obs_consistency() -> None:
+    assert REF_CIRCUIT_DEPTH == 100
+    assert REF_CIRCUIT_N == 6
+    assert REF_CIRCUIT_N1Q == 390
+    assert REF_CIRCUIT_N2Q == 105
+    assert REF_CIRCUIT_N1Q + 2 * REF_CIRCUIT_N2Q == REF_CIRCUIT_N * REF_CIRCUIT_DEPTH
+
+    cat = _default_catalog()
+    for b_idx, spec in enumerate(cat):
+        model = BackendModel(spec, make_rng(b_idx))
+        obs = model.to_backend_obs(now_tick=0)
+        rho = routing_overhead(spec.topology, REF_CIRCUIT_N, spec.n_qubits)
+        kg = gate_set_factor(spec)
+        expected_f = circuit_fidelity(
+            n_qubits=REF_CIRCUIT_N,
+            n_1q=REF_CIRCUIT_N1Q,
+            n_2q=REF_CIRCUIT_N2Q,
+            depth=REF_CIRCUIT_DEPTH,
+            p1q=spec.p1q,
+            p2q=spec.p2q,
+            p_ro=spec.p_ro,
+            rho=rho,
+            kappa_g=kg,
+            max_depth=spec.max_depth,
+        )
+        expected_sig = fidelity_sigma_delta_method(
+            n_qubits=REF_CIRCUIT_N,
+            n_1q=REF_CIRCUIT_N1Q,
+            n_2q=REF_CIRCUIT_N2Q,
+            depth=REF_CIRCUIT_DEPTH,
+            p1q=spec.p1q,
+            p2q=spec.p2q,
+            p_ro=spec.p_ro,
+            rho=rho,
+            kappa_g=kg,
+            err_rel_sigma=model.state.err_rel_sigma,
+            max_depth=spec.max_depth,
+        )
+        expected_exec = float(REF_CIRCUIT_SHOTS) * spec.t_shot_s * (1.0 + 100.0 / 200.0)
+        assert abs(obs.f_ref_est - expected_f) < 1e-12
+        assert abs(obs.f_sigma - expected_sig) < 1e-12
+        assert abs(obs.exec_ref - expected_exec) < 1e-12
+
+
+@pytest.mark.gate2
+def test_fidelity_convention_sec82_routing_and_gateset() -> None:
+    # §8.2: 1-qubit exponent is n_1q (unscaled by rho); 2-qubit exponent is kappa_g * rho * n_2q
+    f_no_2q_all = circuit_fidelity(
+        n_qubits=4, n_1q=100, n_2q=0, depth=40, p1q=1e-3, p2q=1e-2, p_ro=1e-2, rho=1.0, kappa_g=1.0
+    )
+    f_no_2q_routed = circuit_fidelity(
+        n_qubits=4, n_1q=100, n_2q=0, depth=40, p1q=1e-3, p2q=1e-2, p_ro=1e-2, rho=1.8, kappa_g=1.5
+    )
+    assert abs(f_no_2q_all - f_no_2q_routed) < 1e-12
+
+    f_2q_native = circuit_fidelity(
+        n_qubits=4, n_1q=100, n_2q=40, depth=40, p1q=1e-3, p2q=1e-2, p_ro=1e-2, rho=1.5, kappa_g=1.0
+    )
+    f_2q_decomp = circuit_fidelity(
+        n_qubits=4, n_1q=100, n_2q=40, depth=40, p1q=1e-3, p2q=1e-2, p_ro=1e-2, rho=1.5, kappa_g=1.5
+    )
+    expected_native = (1.0 - 1e-3) ** 100 * (1.0 - 1e-2) ** (1.5 * 40) * (1.0 - 1e-2) ** 4
+    expected_decomp = (1.0 - 1e-3) ** 100 * (1.0 - 1e-2) ** (1.5 * 1.5 * 40) * (1.0 - 1e-2) ** 4
+    assert abs(f_2q_native - expected_native) < 1e-12
+    assert abs(f_2q_decomp - expected_decomp) < 1e-12
+    assert f_2q_decomp < f_2q_native
+
+    # Zero-noise monitor planning estimate equals true execution fidelity (no structural bias)
+    cat = _default_catalog()
+    spec = cat[0]
+    model = BackendModel(spec, make_rng(0), err_rel_sigma=0.0)
+    job = Job(1, 0, n_qubits=6, depth=60, n_1q=200, n_2q=60, shots=4000, deadline_tick=40, budget=500.0, min_fidelity=0.5, priority=1, classical_ok=False)
+    est = model.estimate(job, now=0, chance=ChanceConfig(enabled=False))
+    assert est is not None
+    rho = routing_overhead(spec.topology, job.n_qubits, spec.n_qubits)
+    f_true = circuit_fidelity(
+        n_qubits=job.n_qubits, n_1q=job.n_1q, n_2q=job.n_2q, depth=job.depth,
+        p1q=model.state.p1q_true, p2q=model.state.p2q_true, p_ro=model.state.p_ro_true,
+        rho=rho, kappa_g=gate_set_factor(spec), max_depth=spec.max_depth,
+    )
+    assert abs(est.est_fidelity - f_true) < 1e-12
+
+
+@pytest.mark.gate2
+def test_expiry_deadline_and_budget_boundaries() -> None:
+    cat = _default_catalog()
+    # Keep only qpu_hifi (t_shot=0.01s, price_per_s=1.60) so nominal cost & exec time are exact
+    spec = cat[0]
+    scen = _steady_scenario_dict(arrival_rate=0.0)
+    scen["horizon_ticks"] = 10
+
+    # Case 1: Deadline boundary — nominal_exec_s = 10000 * 0.01 * 1.5 = 150s = 2.5 ticks
+    # nominal_cost = 150 * 1.60 = 240.0
+    job_deadline = Job(10, 0, n_qubits=4, depth=100, n_1q=200, n_2q=100, shots=10000, deadline_tick=4, budget=300.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    tr1 = generate_trace("steady", scen, [spec], seed=1, split="train")
+    tr1.arrivals = {t: ([job_deadline] if t == 0 else []) for t in range(10)}
+    sim1 = QaaSSimulator(tr1, [spec])
+    sim1.reset()
+    sm0 = sim1.advance()  # next_tick = 1: 1 + 2.5 = 3.5 <= 4 -> still queued
+    assert sm0.n_expired == 0 and len(sim1.queue()) == 1
+    sm1 = sim1.advance()  # next_tick = 2: 2 + 2.5 = 4.5 > 4 -> expires here
+    assert sm1.n_expired == 1 and sm1.n_viol_expired == 1
+    assert sm1.revenue == 0.0 and sm1.refund == 0.0 and len(sim1.queue()) == 0
+
+    # Case 2: Under-budget boundary — 0.8 * nominal_cost (192 < 240) expires immediately even if > 0.5 * nominal
+    job_under = Job(11, 0, n_qubits=4, depth=100, n_1q=200, n_2q=100, shots=10000, deadline_tick=50, budget=192.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    tr2 = generate_trace("steady", scen, [spec], seed=2, split="train")
+    tr2.arrivals = {t: ([job_under] if t == 0 else []) for t in range(10)}
+    sim2 = QaaSSimulator(tr2, [spec])
+    sim2.reset()
+    sm_u = sim2.advance()
+    assert sm_u.n_expired == 1 and sm_u.n_viol_expired == 1 and len(sim2.queue()) == 0
+
+    # Case 3: Temporary price shock does NOT spuriously expire a nominally affordable job (budget=280 > 240)
+    job_shock = Job(12, 0, n_qubits=4, depth=100, n_1q=200, n_2q=100, shots=10000, deadline_tick=10, budget=280.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    tr3 = generate_trace("steady", scen, [spec], seed=3, split="train")
+    tr3.arrivals = {t: ([job_shock] if t == 0 else []) for t in range(10)}
+    tr3.price_path[:3, 0] = 2.0  # temporary 2x shock for ticks 0..2
+    tr3.price_path[3:, 0] = 1.0
+    sim3 = QaaSSimulator(tr3, [spec])
+    sim3.reset()
+    for _ in range(3):
+        sm_s = sim3.advance()
+        assert sm_s.n_expired == 0
+    assert len(sim3.queue()) == 1
+
+
+@pytest.mark.gate2
+def test_external_workload_multi_slot_no_double_count_and_lag() -> None:
+    cat = _default_catalog()
+    spec_2slot = cat[1]  # qpu_mid (slots=2)
+    assert spec_2slot.slots == 2
+    scen = _steady_scenario_dict(arrival_rate=0.0)
+    scen["horizon_ticks"] = 30
+    tr = generate_trace("steady", scen, [spec_2slot], seed=4, split="train")
+    tr.arrivals = {t: [] for t in range(30)}
+    tr.ext_load[:] = 0.0
+    tr.ext_load[0, 0] = 2.0  # 2 slot-ticks arriving at tick 0 -> 1.0 tick on each of the 2 slots
+
+    model = BackendModel(spec_2slot, make_rng(0))
+    model.step(0, tr, 0)
+    # 1-tick lag: at tick 0, monitor queue_est_ticks reflects tick-before-0 (0.0), while hidden _ext_slot_free_at is [1.0, 1.0]
+    assert model.state.queue_est_ticks == 0.0
+    assert model.to_backend_obs(0).free_slots_frac == 1.0  # hidden ext load does NOT leak into free_slots_frac
+
+    # ext_dur_mean=0.60, ext_load=2.0 -> 3 chunks of 2/3 across 2 slots -> _ext_slot_free_at = [4/3, 2/3]
+    # Short j1 starts on slot 1 at 2/3 and finishes before 4/3, so j2 reuses slot 1 at rec1.end_tick without double-counting ext load
+    j1 = Job(1, 0, n_qubits=4, depth=20, n_1q=40, n_2q=20, shots=2000, deadline_tick=20, budget=500.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    j2 = Job(2, 0, n_qubits=4, depth=20, n_1q=40, n_2q=20, shots=2000, deadline_tick=20, budget=500.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    rec1 = model.commit(j1, start=0.0, noise_seed=10)
+    rec2 = model.commit(j2, start=0.0, noise_seed=11)
+    assert rec1.start_tick == pytest.approx(2.0 / 3.0, abs=1e-12)
+    assert rec2.start_tick == pytest.approx(min(rec1.end_tick, 4.0 / 3.0), abs=1e-12)
+
+    # With a longer job occupying slot 1 past 4/3, the second concurrent job takes slot 0 at exactly 4/3
+    model_long = BackendModel(spec_2slot, make_rng(0))
+    model_long.step(0, tr, 0)
+    j_long = Job(10, 0, n_qubits=4, depth=100, n_1q=200, n_2q=100, shots=20000, deadline_tick=30, budget=500.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    rec_l1 = model_long.commit(j_long, start=0.0, noise_seed=10)
+    rec_l2 = model_long.commit(j2, start=0.0, noise_seed=11)
+    assert rec_l1.start_tick == pytest.approx(2.0 / 3.0, abs=1e-12)
+    assert rec_l1.end_tick > 4.0 / 3.0
+    assert rec_l2.start_tick == pytest.approx(4.0 / 3.0, abs=1e-12)
+
+    # Sequential job on slot at start=1.0 queues behind min(slot_free_at) WITHOUT double-adding ext_backlog_ticks
+    j3 = Job(3, 1, n_qubits=4, depth=20, n_1q=40, n_2q=20, shots=2000, deadline_tick=20, budget=500.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    model.step(1, tr, 0)
+    # Monitor at tick 1 sees lagged wait from tick 0
+    assert model.state.queue_est_ticks > 0.0
+    expected_start_j3 = max(1.0, min(max(model.state.slot_free_at[s], model._ext_slot_free_at[s]) for s in range(2)))
+    rec3 = model.commit(j3, start=1.0, noise_seed=12)
+    assert rec3.start_tick == pytest.approx(expected_start_j3, abs=1e-12)
+
+    # Heavy external load drains at spec.slots=2.0 slot-ticks/tick and recovers cleanly to 0
+    tr_heavy = generate_trace("steady", scen, [spec_2slot], seed=5, split="train")
+    tr_heavy.ext_load[:10, 0] = 4.0  # 2x slot capacity for 10 ticks -> net +2.0/tick = +1.0 tick/slot/tick
+    tr_heavy.ext_load[10:, 0] = 0.0
+    m_heavy = BackendModel(spec_2slot, make_rng(1))
+    for t in range(30):
+        m_heavy.step(t, tr_heavy, 0)
+        assert m_heavy.state.ext_backlog_ticks >= 0.0
+    assert m_heavy.state.ext_backlog_ticks == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.gate2
+def test_dispatch_rejection_invalid_assignments() -> None:
+    cat = _default_catalog()
+    scen = _steady_scenario_dict(arrival_rate=0.0)
+    scen["horizon_ticks"] = 10
+    trace = generate_trace("steady", scen, cat, seed=9, split="train")
+
+    j_big_q = Job(1, 0, n_qubits=20, depth=50, n_1q=500, n_2q=200, shots=2000, deadline_tick=30, budget=2000.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    j_deep = Job(2, 0, n_qubits=4, depth=350, n_1q=700, n_2q=300, shots=2000, deadline_tick=30, budget=2000.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    j_q_only = Job(3, 0, n_qubits=4, depth=30, n_1q=80, n_2q=20, shots=2000, deadline_tick=30, budget=2000.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    j_extra = Job(4, 0, n_qubits=4, depth=30, n_1q=80, n_2q=20, shots=2000, deadline_tick=30, budget=2000.0, min_fidelity=0.3, priority=1, classical_ok=False)
+    j_not_in_q = Job(99, 0, n_qubits=4, depth=30, n_1q=80, n_2q=20, shots=2000, deadline_tick=30, budget=2000.0, min_fidelity=0.3, priority=1, classical_ok=False)
+
+    trace.arrivals = {t: ([j_big_q, j_deep, j_q_only, j_extra] if t == 0 else []) for t in range(10)}
+    sim = QaaSSimulator(trace, cat)
+    sim.reset()
+    sim.apply_provisioning(np.array([True, True, True, True]))
+
+    # Out-of-range backend
+    with pytest.raises(ContractError):
+        sim.execute([(j_q_only, -1)])
+    with pytest.raises(ContractError):
+        sim.execute([(j_q_only, 99)])
+    # Job not in queue / duplicate job
+    with pytest.raises(ContractError):
+        sim.execute([(j_not_in_q, 0)])
+    with pytest.raises(ContractError):
+        sim.execute([(j_q_only, 1), (j_q_only, 1)])
+    # Incompatible qubits (20q on 16q qpu_hifi)
+    with pytest.raises(ContractError):
+        sim.execute([(j_big_q, 0)])
+    # Incompatible max_depth (350 > 300 on qpu_hifi)
+    with pytest.raises(ContractError):
+        sim.execute([(j_deep, 0)])
+    # Non-classical job on hpc_classical
+    with pytest.raises(ContractError):
+        sim.execute([(j_q_only, 3)])
+    # Exceeding slot capacity (2 jobs on 1-slot qpu_hifi)
+    with pytest.raises(ContractError):
+        sim.execute([(j_q_only, 0), (j_extra, 0)])
+    # Unprovisioned backend
+    sim.apply_provisioning(np.array([False, True, True, True]))
+    with pytest.raises(ContractError):
+        sim.execute([(j_q_only, 0)])
+    # Unavailable (outage) backend
+    sim.apply_provisioning(np.array([True, True, True, True]))
+    sim.backend_models()[0].state.available = False
+    with pytest.raises(ContractError):
+        sim.execute([(j_q_only, 0)])
+
+
+@pytest.mark.gate2
+def test_chance_constraint_prediction_vs_realised_calibration() -> None:
+    cat = _default_catalog()
+    cfg = load_config(REPO_ROOT / "configs" / "default.yaml")
+    scen = yaml.safe_load((REPO_ROOT / "configs" / "scenarios" / "mixed.yaml").read_text(encoding="utf-8"))
+
+    def _run_batch(chance_cfg: ChanceConfig) -> tuple[float, float, float, int]:
+        preds: list[float] = []
+        reals: list[int] = []
+        for s in range(1000, 1020):  # 20 independent traces
+            tr = generate_trace("mixed", scen, cat, seed=s, split="val")
+            sim = QaaSSimulator(
+                tr, cat, refund_fraction=cfg.refund_fraction, energy_price=cfg.energy_price, chance=chance_cfg
+            )
+            sim.reset()
+            prov = FixedProvisioner(level=1)
+            while not sim.done:
+                sim.apply_provisioning(prov.select(sim.backend_states(), sim.queue()))
+                assigns = schedule_fcfs(sim)
+                if assigns:
+                    sim.execute(assigns)
+                sm = sim.advance()
+                for p_v, y_v in sm.brier_terms:
+                    preds.append(p_v)
+                    reals.append(y_v)
+        p_arr = np.asarray(preds, dtype=np.float64)
+        y_arr = np.asarray(reals, dtype=np.float64)
+        brier = float(np.mean((p_arr - y_arr) ** 2))
+        return float(np.mean(p_arr)), float(np.mean(y_arr)), brier, len(reals)
+
+    pred_c, real_c, brier_c, n_c = _run_batch(ChanceConfig(enabled=True, tau_late=0.25, tau_fid=0.25, tau_budget=0.25))
+    pred_u, real_u, brier_u, n_u = _run_batch(ChanceConfig(enabled=False))
+
+    assert n_c >= 500 and n_u >= 500
+    assert brier_c < 0.25
+    # Chance constraints filter high-risk options, reducing realised violation rate among dispatched jobs
+    assert real_c < real_u
+    assert pred_c < pred_u
+
+
+@pytest.mark.gate2
+def test_finite_shot_fidelity_uncertainty_sla_effect() -> None:
+    # With f_true just above min_fidelity, smaller shot counts increase variance and shot-induced SLA failures
+    f_true = 0.66
+    f_min = 0.65
+    n_trials = 500
+    variances: list[float] = []
+    viol_rates: list[float] = []
+
+    for shots in (100, 1000, 10000):
+        rng = make_rng(42 + shots)
+        draws = np.array([sample_realised_fidelity(f_true, shots, rng) for _ in range(n_trials)], dtype=np.float64)
+        emp_var = float(np.var(draws, ddof=1))
+        theo_var = f_true * (1.0 - f_true) / float(shots)
+        assert abs(emp_var - theo_var) < 0.35 * theo_var + 1e-4
+        variances.append(emp_var)
+        viol_rates.append(float(np.mean(draws < f_min)))
+
+    # Variance and shot-induced violation rate strictly decrease as shots grow 100 -> 1000 -> 10000
+    assert variances[0] > variances[1] > variances[2]
+    assert viol_rates[0] > viol_rates[1] >= viol_rates[2]
+    assert viol_rates[0] > 0.15  # substantial violation risk at 100 shots despite f_true > f_min

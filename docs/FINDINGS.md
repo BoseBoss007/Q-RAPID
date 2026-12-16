@@ -28,3 +28,11 @@ Unexpected measurements, calibration results, soft-test records, and empirical o
   - Measured `profit_scale_S_P` = `58.267` (`median_all_ticks` across `steady` FCFS runs; `mean_revenue_per_tick = 90.378`).
   - Measured `E_ref` = `58.058`, `E_scale` = `70.196`, derived `T_ref` = `4.06` ticks (`budgets[2].max_evals * t_eval_model / 60`).
 - **Editable install macOS note:** `.venv` directory carries the macOS `UF_HIDDEN` file flag, causing Python 3.12's `site.py` to skip `.pth` files inside `.venv/lib/python3.12/site-packages/`; `pytest.ini` sets `pythonpath = src` so `make test` and `make gate-*` resolve `qrapid` directly.
+
+## Phase 2 Post-Review Calibration & Resolution Measurements (2026-12-16)
+
+- **Post-ADR-0002 steady calibration (`calibration.json`):** `lambda_base = 1.85`, `steady_fcfs_utilisation = 0.6986`, `steady_eligible_arrival_frac = 0.9310`, `profit_scale_S_P = 61.277` (`median_all_ticks`; `mean_revenue_per_tick = 90.963`), `E_scale = 71.498`, `E_ref = 58.505`, `T_ref = 4.06`.
+- **20-trace chance-constraint calibration probe (`mixed` scenario, `val` split, `seeds = 1000..1019`, FCFS + `FixedProvisioner(level=1)`):**
+  - `ChanceConfig(enabled=True, tau=0.25)`: `n_traces = 20`, `n_dispatched = 3001`, `mean_pred = 0.0182`, `mean_realised = 0.0243` (`95% Wilson CI: [0.0194, 0.0305]`), `Brier = 0.0212`.
+  - `ChanceConfig(enabled=False)`: `n_traces = 20`, `n_dispatched = 4050`, `mean_pred = 0.5767`, `mean_realised = 0.5684` (`95% Wilson CI: [0.5531, 0.5836]`), `Brier = 0.0235`.
+  - Note: this 20-trace val probe validates dispatched-job `p_viol` calibration and risk filtering under FCFS; full statistical calibration curves and Brier evaluation across all systems occur in Phase 10 (§16.8).

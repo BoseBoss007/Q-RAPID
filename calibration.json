@@ -105,16 +105,16 @@
     14
   ],
   "simulator_calibration": {
-    "E_ref": 58.05780657100348,
-    "E_scale": 70.19568603098871,
+    "E_ref": 58.504893162803455,
+    "E_scale": 71.49755977418533,
     "T_ref": 4.0600000000000005,
     "lambda_base": 1.85,
-    "mean_revenue_per_tick": 90.37814194886906,
-    "profit_scale_S_P": 58.267045909798085,
+    "mean_revenue_per_tick": 90.96308042002919,
+    "profit_scale_S_P": 61.27697964870294,
     "profit_scale_method": "median_all_ticks",
     "status": "calibrated_phase_2",
-    "steady_eligible_arrival_frac": 0.9397442124008418,
-    "steady_fcfs_utilisation": 0.6989070931815204
+    "steady_eligible_arrival_frac": 0.9309953591279477,
+    "steady_fcfs_utilisation": 0.6985619095367994
   },
   "timing": {
     "12": {

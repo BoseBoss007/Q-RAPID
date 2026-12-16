@@ -1,0 +1,131 @@
+{
+  "G-A": {
+    "description": "One job, 3 variables (opt_a, opt_b, DEFER), shifted costs [0.0, 0.3, 0.9], kappa_A=2.0",
+    "n": 3,
+    "shifted_costs": [0.0, 0.3, 0.9],
+    "c_max": 0.9,
+    "A": 1.8,
+    "Q": [
+      [-1.8, 3.6, 3.6],
+      [0.0, -1.5, 3.6],
+      [0.0, 0.0, -0.9]
+    ],
+    "offset": 1.8,
+    "expected_energies": {
+      "100": 0.0,
+      "010": 0.3,
+      "001": 0.9,
+      "000": 1.8,
+      "110": 2.1,
+      "111": 8.4
+    }
+  },
+  "G-B": {
+    "description": "Two jobs, 1 option each on backend b (Q_j=1, q=1) + DEFER, shifted costs [0.0, 0.3, 0.0, 0.3], kappa_A=kappa_B=2.0",
+    "n": 4,
+    "shifted_costs": [0.0, 0.3, 0.0, 0.3],
+    "c_max": 0.3,
+    "A": 0.6,
+    "B": 0.6,
+    "Q": [
+      [-0.6, 1.2, 0.6, 0.0],
+      [0.0, -0.3, 0.0, 0.0],
+      [0.0, 0.0, -0.6, 1.2],
+      [0.0, 0.0, 0.0, -0.3]
+    ],
+    "offset": 1.2,
+    "min_energy": 0.3,
+    "minimisers": ["0110", "1001"],
+    "expected_energies": {
+      "0000": 1.2,
+      "0001": 0.9,
+      "0010": 0.6,
+      "0011": 1.5,
+      "0100": 0.9,
+      "0101": 0.6,
+      "0110": 0.3,
+      "0111": 1.2,
+      "1000": 0.6,
+      "1001": 0.3,
+      "1010": 0.6,
+      "1011": 1.5,
+      "1100": 1.5,
+      "1101": 1.2,
+      "1110": 1.5,
+      "1111": 2.4
+    }
+  },
+  "G-C": {
+    "description": "Ising mapping golden vector with x = (1 - Z)/2",
+    "n": 2,
+    "Q": [
+      [1.0, 2.0],
+      [0.0, -1.0]
+    ],
+    "offset_qubo": 0.5,
+    "h": [-1.0, 0.0],
+    "J": [
+      [0.0, 0.5],
+      [0.0, 0.0]
+    ],
+    "offset_ising": 1.0,
+    "expected_energies": {
+      "00": 0.5,
+      "01": -0.5,
+      "10": 1.5,
+      "11": 2.5
+    }
+  },
+  "G-D": {
+    "description": "Slack capacity Q_j=3, 4 jobs (q=1) + DEFER each + 2 slack bits (w=[1,2]), shifted costs [0.0, 0.5]*4 + [0.0, 0.0], kappa_A=kappa_B=2.0",
+    "n": 10,
+    "Q_j": 3,
+    "demands": [1, 1, 1, 1],
+    "slack_weights": [1, 2],
+    "shifted_costs": [0.0, 0.5, 0.0, 0.5, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0],
+    "c_max": 0.5,
+    "A": 1.0,
+    "B": 1.0,
+    "expected_feasible_states": 60,
+    "expected_consistent_states": 15,
+    "pairwise_exact": false
+  },
+  "c_max_edge_cases": [
+    {
+      "label": "all_zero_shifted_costs",
+      "shifted_costs": [0.0, 0.0, 0.0],
+      "expected_c_max": 1.0,
+      "kappa_A": 2.0,
+      "kappa_B": 2.0,
+      "expected_A": 2.0,
+      "expected_B": 2.0
+    },
+    {
+      "label": "near_zero_shifted_costs",
+      "shifted_costs": [0.0, 5e-7, 2e-7],
+      "expected_c_max": 1.0,
+      "kappa_A": 2.0,
+      "kappa_B": 2.0,
+      "expected_A": 2.0,
+      "expected_B": 2.0
+    },
+    {
+      "label": "threshold_exact_1e_6",
+      "shifted_costs": [0.0, 1e-6],
+      "expected_c_max": 1e-6,
+      "kappa_A": 2.0,
+      "kappa_B": 2.0,
+      "expected_A": 2e-6,
+      "expected_B": 2e-6
+    }
+  ],
+  "pairwise_counterexample_q5": {
+    "description": "Backend capacity Q_j=5 with 3 jobs of demand q_i=2 each: every pair fits (4<=5) but all 3 exceed capacity (6>5)",
+    "capacity_Q_j": 5,
+    "demands": [2, 2, 2],
+    "expected_pairwise_exact": false,
+    "expected_capacity_mode": "slack",
+    "expected_slack_bits": 3,
+    "expected_slack_weights": [1, 2, 4]
+  }
+}

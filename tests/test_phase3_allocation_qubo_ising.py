@@ -1368,7 +1368,7 @@ def test_complex_and_large_integer_validation() -> None:
             qp.decode(bad_bits)  # type: ignore[arg-type]
 
     # 2. E_ref and global_budget reject complex scalars (incl. np.complex128) and huge overflowing ints
-    for bad_scalar in (1 + 2j, 58.5 + 0j, np.complex128(58.5 + 0j), 10**400):
+    for bad_scalar in (1 + 2j, 58.5 + 0j, np.complex128(58.5 + 0j), 10**400, 2**1024):
         with pytest.raises(ContractError):
             raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "E_ref": bad_scalar})
         bad_gb_inst = AllocationInstance(
@@ -1414,3 +1414,24 @@ def test_complex_and_large_integer_validation() -> None:
             feasible_mask_bits(bad_arr_inst, qp.var_index, qp.n)
         with pytest.raises(ContractError):
             QuboBuilder(PenaltyConfig(), qubit_cap=12).build(bad_arr_inst)
+
+    # 4. raw_cost, defer_cost, kappa, and qubo_to_ising reject complex values and huge overflowing integers
+    for bad_num in (1 + 2j, np.complex128(2 + 0j), 10**400, 2**1024):
+        with pytest.raises(ContractError):
+            QuboBuilder(PenaltyConfig(), qubit_cap=12).build(
+                AllocationInstance([job], [0], [[opt]], [[bad_num]], [1.0], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {})  # type: ignore[list-item]
+            )
+        with pytest.raises(ContractError):
+            QuboBuilder(PenaltyConfig(), qubit_cap=12).build(
+                AllocationInstance([job], [0], [[opt]], [[0.2]], [bad_num], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {})  # type: ignore[list-item]
+            )
+        with pytest.raises(ContractError):
+            QuboBuilder(PenaltyConfig.model_construct(kappa_A=bad_num), qubit_cap=12).build(inst)  # type: ignore[arg-type]
+
+    qp_bad_q = QuboBuilder(PenaltyConfig(), qubit_cap=12).build(inst)
+    qp_bad_q.Q = np.array([[1 + 2j, 0.0], [0.0, 1.0]], dtype=np.complex128)
+    with pytest.raises(ContractError):
+        qubo_to_ising(qp_bad_q)
+    qp_bad_q.Q = np.array([[10**400, 0], [0, 1]], dtype=object)
+    with pytest.raises(ContractError):
+        qubo_to_ising(qp_bad_q)

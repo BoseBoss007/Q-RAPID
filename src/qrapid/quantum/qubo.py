@@ -199,6 +199,19 @@ class QuboProblem:
         return out
 
 
+def _validate_finite_real(value: Any, *, name: str) -> float:
+    """Validate value is a non-bool, non-complex finite real number convertible to float."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ContractError(f"{name} must be a real number, got {value!r}")
+    try:
+        val = float(value)
+    except OverflowError as exc:
+        raise ContractError(f"{name} overflows float64: {value!r}") from exc
+    if not math.isfinite(val):
+        raise ContractError(f"Non-finite {name}: {value!r}")
+    return val
+
+
 def _validate_instance_for_qubo(inst: AllocationInstance, penalty_cfg: PenaltyConfig) -> list[str]:
     """Validate structural invariants and check whether the 6 conditional slack-theorem assumptions hold."""
     n_jobs = len(inst.jobs)
@@ -224,14 +237,12 @@ def _validate_instance_for_qubo(inst: AllocationInstance, penalty_cfg: PenaltyCo
         if not inst.allow_defer and len(inst.options[i]) == 0:
             raise ContractError(f"Job {i} has 0 options with allow_defer=False")
         for c in inst.raw_cost[i]:
-            if isinstance(c, bool) or not math.isfinite(float(c)):
-                raise ContractError(f"Non-finite raw_cost at job {i}: {c!r}")
-        dc = inst.defer_cost[i]
-        if isinstance(dc, bool) or not math.isfinite(float(dc)):
-            raise ContractError(f"Non-finite defer_cost at job {i}: {dc!r}")
+            _validate_finite_real(c, name=f"raw_cost[{i}]")
+        _validate_finite_real(inst.defer_cost[i], name=f"defer_cost[{i}]")
 
     for name, kval in (("kappa_A", penalty_cfg.kappa_A), ("kappa_B", penalty_cfg.kappa_B)):
-        if isinstance(kval, bool) or not math.isfinite(float(kval)) or float(kval) < 0.0:
+        val_k = _validate_finite_real(kval, name=name)
+        if val_k < 0.0:
             raise ContractError(f"{name} must be finite and >= 0, got {kval!r}")
 
     violations: list[str] = []

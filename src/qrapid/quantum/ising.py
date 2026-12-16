@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from qrapid.core.errors import ContractError
-from qrapid.quantum.qubo import QuboProblem, bits_matrix
+from qrapid.quantum.qubo import QuboProblem, _validate_finite_real, bits_matrix
 
 
 @dataclass
@@ -24,11 +24,21 @@ class IsingProblem:
 def qubo_to_ising(qp: QuboProblem) -> IsingProblem:
     """Convert upper-triangular QUBO E(x) = x^T Q x + offset via x = (1 - Z)/2 (§9.2)."""
     n = int(qp.n)
-    Q = np.asarray(qp.Q, dtype=np.float64)
-    if Q.shape != (n, n):
-        raise ContractError(f"Q shape {Q.shape} != ({n}, {n})")
+    Q_raw = np.asarray(qp.Q)
+    if Q_raw.shape != (n, n):
+        raise ContractError(f"Q shape {Q_raw.shape} != ({n}, {n})")
+    if Q_raw.size > 0 and (
+        Q_raw.dtype == np.bool_
+        or not (np.issubdtype(Q_raw.dtype, np.integer) or np.issubdtype(Q_raw.dtype, np.floating))
+    ):
+        raise ContractError(f"QUBO matrix Q must have real numeric dtype, got {Q_raw.dtype!r}")
+    try:
+        Q = Q_raw.astype(np.float64)
+    except OverflowError as exc:
+        raise ContractError("QUBO matrix Q overflows float64") from exc
     if not np.all(np.isfinite(Q)):
         raise ContractError("QUBO matrix Q must contain finite values")
+    _validate_finite_real(qp.offset, name="QuboProblem.offset")
     if n > 1 and np.any(np.abs(np.tril(Q, k=-1)) > 1e-12):
         raise ContractError("QUBO matrix Q must be upper-triangular (non-zero lower-triangular entries detected)")
 

@@ -60,6 +60,8 @@ class Config(BaseModel):
     reward: RewardConfig
     opt_device_timing: dict[str, Any]
     cpsat_time_limit_s: float = 1.0
+    refund_fraction: float = 0.5
+    energy_price: float = 0.10
     extensions: dict[str, bool]
 
 

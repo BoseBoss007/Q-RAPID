@@ -1,12 +1,13 @@
 family: degradation
 horizon_ticks: 120
 params:
-  arrival_rate_base: 0.45
+  arrival_rate_base: 1.85
   degrad_start_range: [25, 65]
   degrad_mult: 2.5
   drift_accel: 1.8
 job_mix:
   n_qubits_max: 20
+  depth_median: 75.0
   depth_clip: [10, 300]
   shots_range: [2000, 20000]
   slack_median_ticks: 20

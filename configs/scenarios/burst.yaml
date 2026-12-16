@@ -1,12 +1,13 @@
 family: burst
 horizon_ticks: 120
 params:
-  arrival_rate_base: 0.45
+  arrival_rate_base: 1.85
   burst_mult: 3.0
   burst_start_range: [20, 60]
   burst_len_range: [12, 24]
 job_mix:
   n_qubits_max: 20
+  depth_median: 75.0
   depth_clip: [10, 300]
   shots_range: [2000, 20000]
   slack_median_ticks: 20

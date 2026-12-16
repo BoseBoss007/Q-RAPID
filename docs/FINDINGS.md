@@ -17,3 +17,14 @@ Unexpected measurements, calibration results, soft-test records, and empirical o
   - `pennylane_backprop` mode: importing PennyLane + PyTorch autograd overhead adds a ~`120 MiB` step baseline (`406.6 MiB`–`409.6 MiB` peak across `n=6..14`); incremental RSS growth from `n=6` (`407.38 MiB`) to `n=14` (`409.56 MiB`) is `~2.19 MiB` (model estimate `7.59 MiB`), well within the `512 MiB` ceiling.
 - **DDQN runtime projection:** At `~170` evaluations/episode at `n=12`, estimated episode time is `~0.15 s`, putting `3,000` episodes at `~7.5 min` on a single worker.
 - **Note:** `simulator_calibration` (`lambda_base`, `profit_scale_S_P`) remains `pending_phase_2_simulator` until Phase 2 implements `QaaSSimulator`.
+
+## Phase 2: Simulator & Calibration Findings (2026-12-16)
+
+- **Active-execution provisioning invariant:** During Gate 2 testing, `FixedProvisioner` initially allowed de-provisioning a backend while an already-dispatched job was still executing, causing `busy_slot_ticks > prov_slot_ticks` (`3.886 > 3.0` at tick 4). Enforcing in `QaaSSimulator.apply_provisioning` that any backend with in-flight executing jobs remains provisioned until completion guarantees `0 <= busy_slot_ticks <= prov_slot_ticks` and accurate provisioning cost accounting.
+- **Steady calibration (`calibration.json`, `configs/scenarios/steady.yaml`):**
+  - Calibrated `arrival_rate_base` (`λ_base`) = `1.85` jobs/tick (`depth_median = 75.0`).
+  - Measured `steady_fcfs_utilisation` = `0.6989` (Gate 2 † target `[0.6, 0.8]`).
+  - Measured `steady_eligible_arrival_frac` = `0.9397` (Gate 2 † target `[0.7, 0.95]`).
+  - Measured `profit_scale_S_P` = `58.267` (`median_all_ticks` across `steady` FCFS runs; `mean_revenue_per_tick = 90.378`).
+  - Measured `E_ref` = `58.058`, `E_scale` = `70.196`, derived `T_ref` = `4.06` ticks (`budgets[2].max_evals * t_eval_model / 60`).
+- **Editable install macOS note:** `.venv` directory carries the macOS `UF_HIDDEN` file flag, causing Python 3.12's `site.py` to skip `.pth` files inside `.venv/lib/python3.12/site-packages/`; `pytest.ini` sets `pythonpath = src` so `make test` and `make gate-*` resolve `qrapid` directly.

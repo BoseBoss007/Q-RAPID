@@ -1,12 +1,13 @@
 family: mixed
 horizon_ticks: 120
 params:
-  arrival_rate_base: 0.50
+  arrival_rate_base: 1.95
   tight_deadline_frac: 0.30
   priority3_frac: 0.20
   burst_mult: 2.0
 job_mix:
   n_qubits_max: 20
+  depth_median: 75.0
   depth_clip: [10, 300]
   shots_range: [2000, 20000]
   slack_median_ticks: 16

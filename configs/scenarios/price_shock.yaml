@@ -1,12 +1,13 @@
 family: price_shock
 horizon_ticks: 120
 params:
-  arrival_rate_base: 0.45
+  arrival_rate_base: 1.85
   shock_start_range: [20, 70]
   shock_len_range: [15, 30]
   shock_mult_range: [1.5, 3.0]
 job_mix:
   n_qubits_max: 20
+  depth_median: 75.0
   depth_clip: [10, 300]
   shots_range: [2000, 20000]
   slack_median_ticks: 20

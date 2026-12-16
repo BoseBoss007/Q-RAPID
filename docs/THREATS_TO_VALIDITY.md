@@ -43,3 +43,8 @@ This document is seeded in Phase 1 from `Q_RAPID_IMPLEMENTATION_PLAN_V2.md` §8.
 16. **Pseudo-replication across training seeds.** *Mitigation:* trace-level unit of analysis, per-training-seed replication, sign-agreement rule (§17.3). *Measured by:* `aggregate_and_plot.py`.
 17. **Multiple comparisons.** Pre-registered families with Holm–Bonferroni; exploratory results labelled exploratory. *Measured by:* §17.3, `statistics.csv`.
 18. **Non-determinism sources** (BLAS threading, CP-SAT multi-threading). *Mitigation:* single-threaded CP-SAT in benchmarks, deterministic torch settings, determinism integration test. *Measured by:* `test_determinism.py`, Gate 8.
+
+## 6. Phase 2 Updates
+
+- **Experimental modelling defaults (`ADR-0001`, `DEV-001`):** `refund_fraction` (`ρ_ref = 0.5`), `energy_price = 0.10`, and `job_mix.depth_median = 75.0` are configurable experimental modelling assumptions (not prescribed numerically by V2) and will be evaluated in sensitivity analyses.
+- **Provenance & simulator replay:** All parameters in `catalog_default.yaml` and `catalog_ood_topologies.yaml` carry `provenance: synthetic`, verified by `validate_provenance`. All systems replay pre-generated `ScenarioTrace` files verified by SHA-256 `content_hash`.

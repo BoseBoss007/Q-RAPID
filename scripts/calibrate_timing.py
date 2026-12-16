@@ -206,6 +206,20 @@ def run_calibration(out_path: Path = REPO_ROOT / "calibration.json") -> dict[str
     ddqn_est_episode_s = 170.0 * t12_np_s + 0.05  # ~24 steps * (6 + 1) evals + COBYLA/PyTorch overhead
     est_3000_ddqn_min = (3000.0 * ddqn_est_episode_s) / 60.0
 
+    sim_cal: dict[str, Any] = {
+        "lambda_base": None,
+        "profit_scale_S_P": None,
+        "status": "pending_phase_2_simulator",
+    }
+    try:
+        from qrapid.envs.backends import load_catalog
+        from qrapid.envs.qaas_sim import calibrate_arrival_rate, calibrate_profit_scale
+
+        cat = load_catalog(REPO_ROOT / "configs" / "backends" / "catalog_default.yaml")
+        # Write timing/memory portion first so calibrate_* updates simulator_calibration cleanly
+    except Exception:
+        cat = None
+
     result: dict[str, Any] = {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "qubit_levels": CALIBRATION_QUBITS,
@@ -219,16 +233,15 @@ def run_calibration(out_path: Path = REPO_ROOT / "calibration.json") -> dict[str
             "ddqn_est_3000_episodes_min": est_3000_ddqn_min,
             "note": "Exact Mode-R PPO VQE step latency will be measured in Phase 7 after simulator + VQE integration.",
         },
-        "simulator_calibration": {
-            "lambda_base": None,
-            "profit_scale_S_P": None,
-            "status": "pending_phase_2_simulator",
-        },
+        "simulator_calibration": sim_cal,
     }
 
     out_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if cat is not None:
+        lam = calibrate_arrival_rate(cat, target_util=0.7, seed=0, calibration_path=out_path)
+        calibrate_profit_scale(cat, arrival_rate=lam, seed=0, calibration_path=out_path)
     print(f"Wrote {out_path}")
-    return result
+    return json.loads(out_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

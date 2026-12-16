@@ -1,0 +1,19 @@
+hidden: [128, 128]
+lr: 1.0e-3
+gamma: 0.98
+replay: 50000
+batch: 64
+target_sync: 500
+eps_start: 1.0
+eps_end: 0.05
+eps_frac: 0.4
+ev_step: 6
+reward:
+  w1: 1.0
+  w2: 0.5
+  w3: 1.0
+  w4: 0.2
+  w5: 0.4
+  w6: 0.2
+  w_T: 2.0
+  w_F: 1.0

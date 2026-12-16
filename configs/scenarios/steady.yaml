@@ -1,0 +1,15 @@
+family: steady
+horizon_ticks: 120
+params:
+  arrival_rate_base: 0.45
+job_mix:
+  n_qubits_max: 20
+  depth_clip: [10, 300]
+  shots_range: [2000, 20000]
+  slack_median_ticks: 20
+  slack_sigma: 0.6
+  slack_clip: [4, 80]
+  f_min_mean: 0.65
+  f_min_std: 0.12
+  f_min_clip: [0.50, 0.92]
+  classical_ok_prob: 0.30

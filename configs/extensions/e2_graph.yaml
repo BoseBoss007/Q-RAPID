@@ -1,0 +1,7 @@
+enabled: false
+heads: 4
+hidden_dim: 64
+layers: 3
+shared_fidelity_encoder: false
+jobs_q_max: 16
+m_max_graph: 8

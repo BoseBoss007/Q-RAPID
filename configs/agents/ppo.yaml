@@ -1,0 +1,14 @@
+net_arch:
+  pi: [128, 128]
+  vf: [128, 128]
+n_steps: 512
+batch_size: 128
+n_epochs: 10
+gamma: 0.99
+gae_lambda: 0.95
+clip_range: 0.2
+ent_coef: 0.01
+lr: 3.0e-4
+total_timesteps: 100000
+n_envs: 8
+checkpoint_freq: 10000

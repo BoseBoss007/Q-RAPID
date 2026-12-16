@@ -1,0 +1,6 @@
+enabled: false
+mode: lp
+eps_min: 0.02
+eps_max: 0.25
+eps_mapping: fidelity_informed
+solution_pool_k: 8

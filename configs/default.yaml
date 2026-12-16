@@ -1,0 +1,63 @@
+seed: 0
+qubit_cap_hard: 14
+qubit_cap_train: 12
+
+penalties:
+  kappa_A: 2.0
+  kappa_B: 2.0
+  kappa_C: 2.0
+  capacity_mode: auto
+  global_budget_mode: decoder
+  tune: false
+  kappa_max: 16.0
+  kappa_growth: 1.5
+  max_ratio_to_cmax: 20.0
+
+budgets:
+  0:
+    max_evals: 60
+    max_gates: 10
+    shots_final: 512
+    time_limit_s: 2.0
+  1:
+    max_evals: 150
+    max_gates: 16
+    shots_final: 1024
+    time_limit_s: 5.0
+  2:
+    max_evals: 300
+    max_gates: 24
+    shots_final: 2048
+    time_limit_s: 10.0
+
+chance:
+  enabled: true
+  tau_late: 0.25
+  tau_fid: 0.25
+  tau_budget: 0.25
+
+reward:
+  w_c: 1.0
+  w_l: 0.5
+  w_s: 2.0
+  w_q: 0.3
+  w_p: 1.0
+  w_u: 0.3
+  w_e: 0.1
+  w_o: 0.3
+  lam: 0.5
+  clip: 10.0
+  profit_scale: 1.0
+  profit_clip: 5.0
+
+opt_device_timing:
+  shots_per_eval: 1024
+  t_shot_s: 0.0005
+  t_overhead_s: 0.3
+
+cpsat_time_limit_s: 1.0
+
+extensions:
+  e1_warmstart: false
+  e2_graph: false
+  e3_bargaining: false

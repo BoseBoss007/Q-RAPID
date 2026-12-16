@@ -1,0 +1,15 @@
+train:
+  topologies: [all_to_all, line, ring, grid]
+  p2q_values: [0.0, 0.001, 0.005, 0.02]
+  p1q_ratio: 0.05
+  p_ro_default: 0.01
+  native_2q: cz
+  provenance: synthetic
+
+held_out_ood:
+  topologies: [heavy_hex_like]
+  p2q_values: [0.05]
+  p1q_ratio: 0.05
+  p_ro_default: 0.02
+  native_2q: cz
+  provenance: synthetic

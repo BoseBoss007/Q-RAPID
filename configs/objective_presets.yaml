@@ -1,0 +1,46 @@
+presets:
+  cost_first:
+    alpha: 0.45
+    beta: 0.10
+    gamma: 0.05
+    delta: 0.10
+    epsilon: 0.15
+    eta: 0.10
+    zeta: 0.05
+    tau_fid: 0.25
+  fidelity_first:
+    alpha: 0.10
+    beta: 0.10
+    gamma: 0.05
+    delta: 0.50
+    epsilon: 0.15
+    eta: 0.05
+    zeta: 0.05
+    tau_fid: 0.10
+  latency_first:
+    alpha: 0.10
+    beta: 0.50
+    gamma: 0.05
+    delta: 0.10
+    epsilon: 0.15
+    eta: 0.05
+    zeta: 0.05
+    tau_fid: 0.25
+  balanced:
+    alpha: 0.25
+    beta: 0.20
+    gamma: 0.05
+    delta: 0.20
+    epsilon: 0.20
+    eta: 0.05
+    zeta: 0.05
+    tau_fid: 0.25
+  no_sla_terms:
+    alpha: 0.30
+    beta: 0.25
+    gamma: 0.05
+    delta: 0.25
+    epsilon: 0.00
+    eta: 0.075
+    zeta: 0.075
+    tau_fid: 1.00

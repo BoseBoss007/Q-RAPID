@@ -1,0 +1,11 @@
+n_members: 5
+hidden: [128, 128]
+weight_decay: 1.0e-4
+lr: 1.0e-3
+max_epochs: 200
+patience: 20
+pessimistic_prob: 0.5
+pessimistic_quantile: 0.8
+shift_knn_k: 5
+recal_min_new_records: 500
+recal_min_coverage: 0.70

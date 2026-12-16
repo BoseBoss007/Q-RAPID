@@ -1,0 +1,16 @@
+budgets:
+  0:
+    max_evals: 60
+    max_gates: 10
+    shots_final: 512
+    time_limit_s: 2.0
+  1:
+    max_evals: 150
+    max_gates: 16
+    shots_final: 1024
+    time_limit_s: 5.0
+  2:
+    max_evals: 300
+    max_gates: 24
+    shots_final: 2048
+    time_limit_s: 10.0

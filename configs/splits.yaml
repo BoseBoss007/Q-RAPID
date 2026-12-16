@@ -1,0 +1,31 @@
+splits:
+  train:
+    seed_offset: 100000
+    arrival_scale_range: [0.85, 1.15]
+    burst_mult_range: [2.5, 3.2]
+    degrad_mult_range: [2.0, 3.5]
+    price_mult_range: [1.5, 2.5]
+  val:
+    seed_offset: 200000
+    arrival_scale_range: [0.88, 1.12]
+    burst_mult_range: [2.6, 3.1]
+    degrad_mult_range: [2.2, 3.2]
+    price_mult_range: [1.6, 2.4]
+  test:
+    seed_offset: 300000
+    arrival_scale_range: [0.86, 1.14]
+    burst_mult_range: [2.5, 3.2]
+    degrad_mult_range: [2.0, 3.5]
+    price_mult_range: [1.5, 2.6]
+  ood_workload:
+    seed_offset: 400000
+    arrival_scale_range: [1.20, 1.50]
+    burst_mult_range: [3.3, 4.0]
+    degrad_mult_range: [3.6, 4.5]
+    price_mult_range: [2.7, 3.5]
+  ood_topology:
+    seed_offset: 500000
+    arrival_scale_range: [0.85, 1.15]
+    burst_mult_range: [2.5, 3.2]
+    degrad_mult_range: [2.0, 3.5]
+    price_mult_range: [1.5, 2.6]

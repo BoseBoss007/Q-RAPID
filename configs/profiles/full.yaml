@@ -1,0 +1,12 @@
+profile: full
+configs_per_family:
+  train: 40
+  val: 10
+  test: 12
+  ood_workload: 8
+  ood_topology: 8
+eval_seeds_per_config: 5
+train_seeds: 5
+ddqn_episodes: 8000
+ppo_timesteps: 300000
+track_a_instances_per_class: 300

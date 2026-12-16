@@ -13,6 +13,7 @@ import yaml
 from qrapid.baselines.policies import FixedProvisioner, HeuristicOrchestrator, RandomPolicy
 from qrapid.baselines.schedulers import (
     run_scheduler_baseline,
+    run_scheduler_trace,
     schedule_best_fit,
     schedule_fcfs,
     schedule_min_min,
@@ -130,10 +131,16 @@ def test_simulator_determinism() -> None:
     trace = generate_trace("burst", scen, cat, seed=19, split="train")
 
     for sched in ("fcfs", "round_robin", "best_fit", "min_min"):
-        r1 = run_scheduler_baseline(sched, trace, cfg, make_rng(0), catalog=cat)
-        r2 = run_scheduler_baseline(sched, trace, cfg, make_rng(0), catalog=cat)
-        assert r1["tick_summaries"] == r2["tick_summaries"]
-        assert r1["profit"] == r2["profit"]
+        t1 = run_scheduler_trace(sched, trace, cfg, make_rng(0), catalog=cat)
+        t2 = run_scheduler_trace(sched, trace, cfg, make_rng(0), catalog=cat)
+        assert t1["tick_summaries"] == t2["tick_summaries"]
+        assert t1["profit"] == t2["profit"]
+
+        m1 = run_scheduler_baseline(sched, trace, cfg, make_rng(0), catalog=cat)
+        m2 = run_scheduler_baseline(sched, trace, cfg, make_rng(0), catalog=cat)
+        assert m1.profit == m2.profit
+        assert m1.joint_reward == m2.joint_reward
+        assert m1.sla_real_rate == m2.sla_real_rate
 
 
 @pytest.mark.gate2
@@ -307,7 +314,7 @@ def test_baseline_schedulers_capacity_and_accounting() -> None:
         scen = yaml.safe_load((REPO_ROOT / "configs" / "scenarios" / f"{fam}.yaml").read_text(encoding="utf-8"))
         trace = generate_trace(fam, scen, cat, seed=42, split="train")
         for sched in ("fcfs", "round_robin", "best_fit", "min_min"):
-            res = run_scheduler_baseline(sched, trace, cfg, make_rng(0), catalog=cat)
+            res = run_scheduler_trace(sched, trace, cfg, make_rng(0), catalog=cat)
             summaries = res["tick_summaries"]
             for sm in summaries:
                 assert abs(sm.profit - (sm.revenue - sm.op_cost - sm.prov_cost - sm.refund)) < 1e-9
@@ -317,6 +324,9 @@ def test_baseline_schedulers_capacity_and_accounting() -> None:
                     <= sm.n_completed
                 )
             assert res["n_arrived"] == res["n_completed"] + res["n_expired"] + res["n_queued_end"] + res["n_executing_end"]
+            em = run_scheduler_baseline(sched, trace, cfg, make_rng(0), catalog=cat)
+            assert abs(em.profit - res["profit"]) < 1e-12
+            assert em.n_jobs == res["n_arrived"]
 
 
 @pytest.mark.gate2

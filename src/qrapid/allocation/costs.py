@@ -17,10 +17,13 @@ _DEFAULT_CALIBRATION_PATH = Path(__file__).resolve().parents[3] / "calibration.j
 
 
 def _validate_positive_e_ref(value: Any, *, source: str) -> float:
-    """Validate that E_ref is a finite, strictly positive real number (rejecting bool/None/NaN/<=0)."""
-    if value is None or isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+    """Validate that E_ref is a finite, strictly positive real number (rejecting bool/complex/None/NaN/<=0)."""
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
         raise ContractError(f"Invalid E_ref from {source}: expected positive float, got {value!r}")
-    val = float(value)
+    try:
+        val = float(value)
+    except OverflowError as exc:
+        raise ContractError(f"Invalid E_ref from {source}: numeric overflow for {value!r}") from exc
     if not math.isfinite(val) or val <= 0.0:
         raise ContractError(f"Invalid E_ref from {source}: expected finite > 0.0, got {val!r}")
     return val

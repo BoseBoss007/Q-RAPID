@@ -1332,3 +1332,85 @@ def test_f3_f7_adversarial_malformed_instances_boundaries_and_costs(tmp_path: Pa
         qp_cm = builder.build(inst_cm)
         assert abs(qp_cm.c_max - exp_cmax) < 1e-15
         assert abs(qp_cm.penalties["A"] - 2.0 * exp_cmax) < 1e-15
+
+
+@pytest.mark.gate3
+def test_complex_and_large_integer_validation() -> None:
+    weights = _weights_balanced()
+    job = _dummy_job(0)
+    opt = _dummy_option(0)
+    inst = AllocationInstance(
+        jobs=[job],
+        backend_idx=[0],
+        options=[[opt]],
+        raw_cost=[[0.2]],
+        defer_cost=[1.0],
+        capacity=np.array([1], dtype=np.int64),
+        demand=np.array([1], dtype=np.int64),
+        global_budget=None,
+        now_tick=0,
+        allow_defer=True,
+        meta={},
+    )
+    qp = QuboBuilder(PenaltyConfig(), qubit_cap=12).build(inst)
+
+    # 1. QuboProblem.decode rejects complex numbers and large/overflowing integers
+    for bad_bits in (
+        [1 + 0j, 0 + 0j],
+        np.array([1 + 0j, 0j], dtype=np.complex128),
+        [2**53 + 1, 0],
+        [2**60, 0],
+        [2**100, 0],
+        [float(2**53), 0.0],
+        [257, 0],
+    ):
+        with pytest.raises(ContractError):
+            qp.decode(bad_bits)  # type: ignore[arg-type]
+
+    # 2. E_ref and global_budget reject complex scalars (incl. np.complex128) and huge overflowing ints
+    for bad_scalar in (1 + 2j, 58.5 + 0j, np.complex128(58.5 + 0j), 10**400):
+        with pytest.raises(ContractError):
+            raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "E_ref": bad_scalar})
+        bad_gb_inst = AllocationInstance(
+            jobs=[job],
+            backend_idx=[0],
+            options=[[opt]],
+            raw_cost=[[0.2]],
+            defer_cost=[1.0],
+            capacity=np.array([1], dtype=np.int64),
+            demand=np.array([1], dtype=np.int64),
+            global_budget=bad_scalar,  # type: ignore[arg-type]
+            now_tick=0,
+            allow_defer=True,
+            meta={},
+        )
+        with pytest.raises(ContractError):
+            QuboBuilder(PenaltyConfig(), qubit_cap=12).build(bad_gb_inst)
+        with pytest.raises(ContractError):
+            check_allocation(bad_gb_inst, [0])
+        with pytest.raises(ContractError):
+            feasible_mask_bits(bad_gb_inst, qp.var_index, qp.n)
+        with pytest.raises(ContractError):
+            build_instance([job], [], 0, weights, "fcfs", 12, global_budget=bad_scalar)  # type: ignore[arg-type]
+
+    # 3. capacity and demand reject complex arrays, object huge ints, and uint64 > int64.max overflow
+    for bad_arr in (
+        np.array([1 + 0j], dtype=np.complex128),
+        np.array([2**100], dtype=object),
+        np.array([2**63 + 1], dtype=np.uint64),
+    ):
+        with pytest.raises(ContractError):
+            capacity_pairwise_is_exact([[opt]], bad_arr, np.array([1], dtype=np.int64))
+        with pytest.raises(ContractError):
+            plan_capacity_encoding([[opt]], bad_arr, np.array([1], dtype=np.int64))
+        with pytest.raises(ContractError):
+            qubit_count([[opt]], bad_arr, np.array([1], dtype=np.int64), True)
+        with pytest.raises(ContractError):
+            capacity_pairwise_is_exact([[opt]], np.array([2], dtype=np.int64), bad_arr)
+        bad_arr_inst = AllocationInstance([job], [0], [[opt]], [[0.2]], [1.0], bad_arr, np.array([1], dtype=np.int64), None, 0, True, {})
+        with pytest.raises(ContractError):
+            check_allocation(bad_arr_inst, [0])
+        with pytest.raises(ContractError):
+            feasible_mask_bits(bad_arr_inst, qp.var_index, qp.n)
+        with pytest.raises(ContractError):
+            QuboBuilder(PenaltyConfig(), qubit_cap=12).build(bad_arr_inst)

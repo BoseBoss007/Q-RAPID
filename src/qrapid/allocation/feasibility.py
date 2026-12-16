@@ -17,19 +17,22 @@ CapacityClass = Literal["none", "pairwise", "slack"]
 
 
 def validate_global_budget(global_budget: Any) -> float | None:
-    """Validate global_budget is None or a non-bool, finite, non-negative real number."""
+    """Validate global_budget is None or a non-bool, non-complex, finite, non-negative real number."""
     if global_budget is None:
         return None
-    if isinstance(global_budget, bool) or not isinstance(global_budget, (int, float, np.number)):
+    if isinstance(global_budget, bool) or not isinstance(global_budget, (int, float, np.integer, np.floating)):
         raise ContractError(f"Invalid global_budget: expected None or float >= 0, got {global_budget!r}")
-    val = float(global_budget)
+    try:
+        val = float(global_budget)
+    except OverflowError as exc:
+        raise ContractError(f"Invalid global_budget: numeric overflow for {global_budget!r}") from exc
     if not math.isfinite(val) or val < 0.0:
         raise ContractError(f"Invalid global_budget: expected finite >= 0.0, got {val!r}")
     return val
 
 
 def validate_int_array(values: Any, *, name: str, min_value: int) -> np.ndarray:
-    """Validate a 1D integer array (rejecting bool, float/fractional, or values < min_value)."""
+    """Validate a 1D integer array (rejecting bool, complex, float/fractional, int64 overflow, or values < min_value)."""
     arr = np.asarray(values)
     if arr.ndim != 1:
         raise ContractError(f"{name} must be 1D, got shape {arr.shape}")
@@ -40,7 +43,9 @@ def validate_int_array(values: Any, *, name: str, min_value: int) -> np.ndarray:
             raise ContractError(f"{name} has invalid dtype {arr.dtype!r}")
         return np.zeros(0, dtype=np.int64)
     if arr.dtype == np.bool_ or not np.issubdtype(arr.dtype, np.integer):
-        raise ContractError(f"{name} must have integer dtype (no float/bool truncation), got dtype={arr.dtype!r}")
+        raise ContractError(f"{name} must have integer dtype (no float/bool/complex truncation), got dtype={arr.dtype!r}")
+    if np.issubdtype(arr.dtype, np.unsignedinteger) and np.any(arr > np.iinfo(np.int64).max):
+        raise ContractError(f"{name} exceeds int64 range: {arr.tolist()}")
     out = arr.astype(np.int64)
     if np.any(out < min_value):
         raise ContractError(f"{name} values must be >= {min_value}, got {out.tolist()}")

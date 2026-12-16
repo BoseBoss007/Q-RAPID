@@ -72,6 +72,8 @@ def option_raw_cost(
 ) -> float:
     """Compute normalised planning raw_cost for one (job, option) per V2 §5.3."""
     e_ref_val = _validate_positive_e_ref(e_ref, source="option_raw_cost(e_ref)")
+    if isinstance(slots, bool) or not isinstance(slots, (int, np.integer)) or int(slots) < 1:
+        raise ContractError(f"Invalid backend slots count: expected int >= 1, got {slots!r}")
     slack = max(1, int(job.deadline_tick) - int(now))
     c_hat = float(opt.client_cost) / max(1e-9, float(job.budget))
     l_hat = float(np.clip((float(opt.completion_tick) - float(now)) / float(slack), 0.0, 1.5))
@@ -81,7 +83,7 @@ def option_raw_cost(
     denom_slots = max(1, int(slots))
     u_hat = float(np.clip(float(denom_slots - int(opt.free_slots_after)) / float(denom_slots), 0.0, 1.0))
 
-    return float(
+    cost = float(
         weights.alpha * c_hat
         + weights.beta * l_hat
         + weights.gamma * e_hat
@@ -90,6 +92,9 @@ def option_raw_cost(
         - weights.eta * p_hat
         - weights.zeta * u_hat
     )
+    if not math.isfinite(cost):
+        raise ContractError(f"Non-finite option raw_cost computed: {cost!r}")
+    return cost
 
 
 def _extract_slots_lookup(
@@ -134,13 +139,35 @@ def raw_cost_matrix(
         row: list[float] = []
         for opt in job_opts:
             if slots_map is not None:
-                slots = int(slots_map[opt.backend_idx])
+                if isinstance(slots_map, Mapping):
+                    if opt.backend_idx not in slots_map:
+                        raise ContractError(
+                            f"Missing backend_idx={opt.backend_idx} in defer_inputs['slots_by_backend']"
+                        )
+                    slots = slots_map[opt.backend_idx]
+                elif isinstance(slots_map, Sequence) and not isinstance(slots_map, (str, bytes)):
+                    if not (0 <= opt.backend_idx < len(slots_map)):
+                        raise ContractError(
+                            f"backend_idx={opt.backend_idx} out of range for defer_inputs['slots_by_backend']"
+                        )
+                    slots = slots_map[opt.backend_idx]
+                else:
+                    raise ContractError(
+                        f"defer_inputs['slots_by_backend'] must be Mapping or Sequence, got {type(slots_map)!r}"
+                    )
             elif backends is not None:
-                slots = int(backends[opt.backend_idx].spec.slots)
+                if not (0 <= opt.backend_idx < len(backends)):
+                    raise ContractError(
+                        f"backend_idx={opt.backend_idx} out of range for defer_inputs['backends']"
+                    )
+                slots = backends[opt.backend_idx].spec.slots
             else:
                 slots = max(1, int(opt.free_slots_after) + 1)
             row.append(option_raw_cost(job, opt, weights, now, e_ref=e_ref_val, slots=slots))
         raw_costs.append(row)
-        defer_costs.append(compute_defer_cost(job, now))
+        d_cost = compute_defer_cost(job, now)
+        if not math.isfinite(d_cost):
+            raise ContractError(f"Non-finite defer_cost computed: {d_cost!r}")
+        defer_costs.append(d_cost)
 
     return raw_costs, defer_costs

@@ -16,6 +16,7 @@ from qrapid.allocation import (
     capacity_pairwise_is_exact,
     check_allocation,
     eligible_options,
+    feasible_mask_bits,
     plan_capacity_encoding,
     qubit_count,
     raw_cost_matrix,
@@ -1002,3 +1003,332 @@ def test_build_instance_1000_random_queues_qubit_cap_with_slack() -> None:
 
     assert built_count > 500
     assert slack_seen > 0
+
+
+# ---------------------------------------------------------------------------
+# 7. Phase 3 Review Hardening & Adversarial Regression Tests (F-1 .. F-7)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.gate3
+def test_f1_decode_strict_binary_and_shape_validation() -> None:
+    inst = AllocationInstance(
+        jobs=[_dummy_job(0)],
+        backend_idx=[0],
+        options=[[_dummy_option(0)]],
+        raw_cost=[[0.2]],
+        defer_cost=[1.0],
+        capacity=np.array([1], dtype=np.int64),
+        demand=np.array([1], dtype=np.int64),
+        global_budget=None,
+        now_tick=0,
+        allow_defer=True,
+        meta={},
+    )
+    qp = QuboBuilder(PenaltyConfig(), qubit_cap=12).build(inst)
+    assert qp.n == 2
+
+    # Valid exact 1D representations (uint8, int64, exact binary float 0.0/1.0)
+    a0 = qp.decode(np.array([1, 0], dtype=np.uint8))
+    a1 = qp.decode([0, 1])
+    a2 = qp.decode(np.array([0.0, 1.0], dtype=np.float64))
+    assert a0.feasible and a0.assign == [0] and abs(a0.objective - 0.2) < 1e-12
+    assert a1.feasible and a1.assign == [DEFER] and abs(a1.objective - 1.0) < 1e-12
+    assert a2 == a1
+
+    # Non-one-hot valid bitstrings -> feasible=False, objective=+inf
+    bad_zero = qp.decode([0, 0])
+    bad_two = qp.decode([1, 1])
+    assert not bad_zero.feasible and math.isinf(bad_zero.objective)
+    assert not bad_two.feasible and math.isinf(bad_two.objective)
+
+    # Fractional, integer overflow/wrap, negative, bool, NaN, string, 2D, and wrong-length inputs -> ContractError
+    for bad_bits in (
+        [0.5, 1.0],
+        [256, 0],
+        [-1, 1],
+        [2, 0],
+        [True, False],
+        ["0", "1"],
+        [float("nan"), 0.0],
+        [float("inf"), 0.0],
+        np.array([[0, 1]], dtype=np.uint8),
+        [0],
+        [0, 1, 0],
+        np.int64(1),
+    ):
+        with pytest.raises(ContractError):
+            qp.decode(bad_bits)  # type: ignore[arg-type]
+
+
+@pytest.mark.gate3
+def test_f2_f5_global_budget_and_integer_validation_consistency() -> None:
+    job = _dummy_job(0)
+    opt = _dummy_option(0, client_cost=10.0)
+    base_inst = AllocationInstance(
+        jobs=[job],
+        backend_idx=[0],
+        options=[[opt]],
+        raw_cost=[[0.2]],
+        defer_cost=[1.0],
+        capacity=np.array([1], dtype=np.int64),
+        demand=np.array([1], dtype=np.int64),
+        global_budget=None,
+        now_tick=0,
+        allow_defer=True,
+        meta={},
+    )
+    qp_base = QuboBuilder(PenaltyConfig(), qubit_cap=12).build(base_inst)
+
+    # Invalid global_budget (NaN, inf, -inf, negative, bool, string) rejected everywhere
+    for bad_gb in (float("nan"), float("inf"), float("-inf"), -0.5, True, False, "10.0"):
+        bad_inst = AllocationInstance(
+            jobs=[job],
+            backend_idx=[0],
+            options=[[opt]],
+            raw_cost=[[0.2]],
+            defer_cost=[1.0],
+            capacity=np.array([1], dtype=np.int64),
+            demand=np.array([1], dtype=np.int64),
+            global_budget=bad_gb,  # type: ignore[arg-type]
+            now_tick=0,
+            allow_defer=True,
+            meta={},
+        )
+        with pytest.raises(ContractError):
+            QuboBuilder(PenaltyConfig(), qubit_cap=12).build(bad_inst)
+        with pytest.raises(ContractError):
+            check_allocation(bad_inst, [0])
+        with pytest.raises(ContractError):
+            feasible_mask_bits(bad_inst, qp_base.var_index, qp_base.n)
+        with pytest.raises(ContractError):
+            build_instance([job], [], 0, _weights_balanced(), "fcfs", 12, global_budget=bad_gb)  # type: ignore[arg-type]
+
+    # global_budget == 0.0 is valid -> only DEFER is feasible across mask, check_allocation, and decode
+    zero_gb = AllocationInstance(
+        jobs=[job],
+        backend_idx=[0],
+        options=[[opt]],
+        raw_cost=[[0.2]],
+        defer_cost=[1.0],
+        capacity=np.array([1], dtype=np.int64),
+        demand=np.array([1], dtype=np.int64),
+        global_budget=0.0,
+        now_tick=0,
+        allow_defer=True,
+        meta={},
+    )
+    qp_z = QuboBuilder(PenaltyConfig(), qubit_cap=12).build(zero_gb)
+    assert qp_z.penalties["slack_theorem_conditions_met"] is False
+    feas = qp_z.feasible_mask()
+    bits = bits_matrix(qp_z.n)
+    for b_idx in range(1 << qp_z.n):
+        dec = qp_z.decode(bits[b_idx])
+        assert dec.feasible == bool(feas[b_idx])
+        if b_idx == int("01", 2):
+            assert dec.feasible and dec.assign == [DEFER]
+        elif b_idx == int("10", 2):
+            ok, _ = check_allocation(zero_gb, [0])
+            assert not dec.feasible and not ok and abs(dec.objective - 0.2) < 1e-12
+
+    # F-5: public feasibility functions must reject float, bool, negative, or zero demand/capacity
+    for bad_cap in (np.array([1.9]), np.array([-1], dtype=np.int64), np.array([True])):
+        with pytest.raises(ContractError):
+            capacity_pairwise_is_exact([[opt]], bad_cap, np.array([1], dtype=np.int64))
+        with pytest.raises(ContractError):
+            plan_capacity_encoding([[opt]], bad_cap, np.array([1], dtype=np.int64))
+        with pytest.raises(ContractError):
+            qubit_count([[opt]], bad_cap, np.array([1], dtype=np.int64), True)
+        bad_c_inst = AllocationInstance([job], [0], [[opt]], [[0.2]], [1.0], bad_cap, np.array([1], dtype=np.int64), None, 0, True, {})
+        with pytest.raises(ContractError):
+            check_allocation(bad_c_inst, [0])
+        with pytest.raises(ContractError):
+            feasible_mask_bits(bad_c_inst, qp_base.var_index, qp_base.n)
+
+    for bad_dem in (np.array([1.2]), np.array([0], dtype=np.int64), np.array([-1], dtype=np.int64), np.array([True])):
+        with pytest.raises(ContractError):
+            capacity_pairwise_is_exact([[opt]], np.array([2], dtype=np.int64), bad_dem)
+        with pytest.raises(ContractError):
+            plan_capacity_encoding([[opt]], np.array([2], dtype=np.int64), bad_dem)
+        with pytest.raises(ContractError):
+            qubit_count([[opt]], np.array([2], dtype=np.int64), bad_dem, True)
+        bad_d_inst = AllocationInstance([job], [0], [[opt]], [[0.2]], [1.0], np.array([2], dtype=np.int64), bad_dem, None, 0, True, {})
+        with pytest.raises(ContractError):
+            check_allocation(bad_d_inst, [0])
+        with pytest.raises(ContractError):
+            feasible_mask_bits(bad_d_inst, qp_base.var_index, qp_base.n)
+
+
+@pytest.mark.gate3
+def test_f4_qubo_to_ising_rejects_lower_triangular_and_nonfinite() -> None:
+    inst = AllocationInstance(
+        jobs=[_dummy_job(0)],
+        backend_idx=[0],
+        options=[[_dummy_option(0)]],
+        raw_cost=[[0.2]],
+        defer_cost=[1.0],
+        capacity=np.array([1], dtype=np.int64),
+        demand=np.array([1], dtype=np.int64),
+        global_budget=None,
+        now_tick=0,
+        allow_defer=True,
+        meta={},
+    )
+    qp_sym = QuboBuilder(PenaltyConfig(), qubit_cap=12).build(inst)
+    qp_sym.Q = 0.5 * (qp_sym.Q + qp_sym.Q.T)
+    with pytest.raises(ContractError):
+        qubo_to_ising(qp_sym)
+
+    qp_nan = QuboBuilder(PenaltyConfig(), qubit_cap=12).build(inst)
+    qp_nan.Q[0, 1] = float("nan")
+    with pytest.raises(ContractError):
+        qubo_to_ising(qp_nan)
+
+
+@pytest.mark.gate3
+def test_f3_f7_adversarial_malformed_instances_boundaries_and_costs(tmp_path: Path) -> None:
+    weights = _weights_balanced()
+    job = _dummy_job(0)
+    opt = _dummy_option(0)
+    builder = QuboBuilder(PenaltyConfig(), qubit_cap=12)
+
+    # F-7: raw_cost_matrix invalid slots / missing keys / length mismatches -> ContractError
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "slots_by_backend": {1: 2}, "E_ref": 50.0})
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "slots_by_backend": [], "E_ref": 50.0})
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "slots_by_backend": {0: 0}, "E_ref": 50.0})
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "slots_by_backend": {0: True}, "E_ref": 50.0})
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [], "E_ref": 50.0})
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs="invalid")  # type: ignore[arg-type]
+
+    # Empty & malformed AllocationInstance checks
+    with pytest.raises(ContractError):
+        builder.build(AllocationInstance([], [0], [], [], [], np.array([1], dtype=np.int64), np.zeros(0, dtype=np.int64), None, 0, True, {}))
+    with pytest.raises(ContractError):
+        builder.build(AllocationInstance([job], [0], [[opt], [opt]], [[0.1]], [1.0], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {}))
+    with pytest.raises(ContractError):
+        builder.build(AllocationInstance([job], [0], [[opt]], [[0.1, 0.2]], [1.0], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {}))
+    with pytest.raises(ContractError):
+        builder.build(AllocationInstance([job], [0], [[_dummy_option(99)]], [[0.1]], [1.0], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {}))
+    with pytest.raises(ContractError):
+        builder.build(AllocationInstance([job], [0], [[]], [[]], [1.0], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, False, {}))
+    with pytest.raises(ContractError):
+        builder.build(AllocationInstance([job], [0], [[opt]], [[float("nan")]], [1.0], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {}))
+    with pytest.raises(ContractError):
+        builder.build(AllocationInstance([job], [0], [[opt]], [[0.1]], [float("inf")], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {}))
+    for bad_k in (-0.1, float("nan"), float("inf")):
+        with pytest.raises(ContractError):
+            QuboBuilder(PenaltyConfig(kappa_A=bad_k), qubit_cap=12).build(
+                AllocationInstance([job], [0], [[opt]], [[0.1]], [1.0], np.array([1], dtype=np.int64), np.array([1], dtype=np.int64), None, 0, True, {})
+            )
+
+    # Malformed calibration JSON & missing key; E_ref propagation through eligible_options / build_instance
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{not valid json", encoding="utf-8")
+    missing_key_json = tmp_path / "nokey.json"
+    missing_key_json.write_text('{"other": 1}', encoding="utf-8")
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "calibration_path": bad_json})
+    with pytest.raises(ContractError):
+        raw_cost_matrix([[opt]], weights, now=0, defer_inputs={"jobs": [job], "calibration_path": missing_key_json})
+
+    catalog = load_catalog(REPO_ROOT / "configs" / "backends" / "catalog_default.yaml")
+    states = [BackendModel(sp, make_rng(idx)).state for idx, sp in enumerate(catalog)]
+    # Empty queue / unprovisioned backends -> (None, queue); invalid policy / negative qubit_cap -> ContractError
+    assert build_instance([], states, 0, weights, "fcfs", 12) == (None, [])
+    for st in states:
+        st.provisioned = False
+    inst_none, out_none = build_instance([job], states, 0, weights, "fcfs", 12)
+    assert inst_none is None and out_none == [job]
+    for st in states:
+        st.provisioned = True
+    with pytest.raises(ContractError):
+        build_instance([job], states, 0, weights, "invalid_policy", 12)  # type: ignore[arg-type]
+    with pytest.raises(ContractError):
+        build_instance([job], states, 0, weights, "fcfs", -1)
+    with pytest.raises(ContractError):
+        eligible_options(job, states, 0, 0.0, weights, ChanceConfig(), e_ref=-1.0)
+    with pytest.raises(ContractError):
+        build_instance([job], states, 0, weights, "fcfs", 12, e_ref=0.0)
+
+    # build_instance forced capacity_mode="pairwise" must reject an inexact binding window (4 unit jobs on Q=1 or Q=3)
+    qpu_mid = states[1]  # slots=2
+    for st in states:
+        st.provisioned = st is qpu_mid
+    jobs_4 = [_dummy_job(i, n_qubits=4, depth=20, shots=2000, deadline_tick=50, budget=400.0) for i in range(4)]
+    with pytest.raises(ContractError):
+        build_instance(jobs_4, states, 0, weights, "fcfs", 14, chance=ChanceConfig(enabled=False), capacity_mode="pairwise")
+
+    # Q_j = 0 binding boundary: 0 slack bits, auto -> slack, pairwise -> ContractError, DEFER only feasible
+    inst_q0 = AllocationInstance(
+        jobs=[job],
+        backend_idx=[0],
+        options=[[opt]],
+        raw_cost=[[0.0]],
+        defer_cost=[1.0],
+        capacity=np.array([0], dtype=np.int64),
+        demand=np.array([1], dtype=np.int64),
+        global_budget=None,
+        now_tick=0,
+        allow_defer=True,
+        meta={},
+    )
+    qp_q0 = builder.build(inst_q0)
+    assert qp_q0.n == 2
+    assert qp_q0.penalties["capacity_mode_by_backend"] == {0: "slack"}
+    assert qp_q0.feasible_mask().tolist() == [False, True, False, False]
+    assert qp_q0.consistent_mask().tolist() == [False, True, False, False]
+    assert qp_q0.decode(bits_matrix(2)[int(np.argmin(qp_q0.energies()))]).assign == [DEFER]
+    with pytest.raises(ContractError):
+        QuboBuilder(PenaltyConfig(capacity_mode="pairwise"), qubit_cap=12).build(inst_q0)
+
+    # Mixed-mode var_index ordering: x variables contiguous per job, then slack vars ordered by backend then bit
+    inst_mix = AllocationInstance(
+        jobs=[_dummy_job(0), _dummy_job(1), _dummy_job(2), _dummy_job(3)],
+        backend_idx=[10, 20, 30],  # 10: none (Q=4), 20: pairwise (Q=1, q=[1,1]), 30: slack (Q=3, q=[1,1,1,1])
+        options=[
+            [_dummy_option(10), _dummy_option(30)],
+            [_dummy_option(20), _dummy_option(30)],
+            [_dummy_option(20), _dummy_option(30)],
+            [_dummy_option(30)],
+        ],
+        raw_cost=[[0.1, 0.2], [0.1, 0.2], [0.1, 0.2], [0.2]],
+        defer_cost=[1.0, 1.0, 1.0, 1.0],
+        capacity=np.array([4, 1, 3], dtype=np.int64),
+        demand=np.array([1, 1, 1, 1], dtype=np.int64),
+        global_budget=None,
+        now_tick=0,
+        allow_defer=True,
+        meta={},
+    )
+    qp_mix = QuboBuilder(PenaltyConfig(capacity_mode="auto"), qubit_cap=14).build(inst_mix)
+    assert qp_mix.penalties["capacity_mode_by_backend"] == {0: "none", 1: "pairwise", 2: "slack"}
+    assert qp_mix.n == 11 + 2  # 4+3+3+2+... = (2+1)+(2+1)+(2+1)+(1+1)=11 x-vars + 2 slack bits
+    x_refs = [r for r in qp_mix.var_index if r.kind == "x"]
+    s_refs = [r for r in qp_mix.var_index if r.kind == "slack"]
+    assert len(x_refs) == 11 and qp_mix.var_index[:11] == x_refs and qp_mix.var_index[11:] == s_refs
+    assert [(r.backend, r.bit) for r in s_refs] == [(2, 0), (2, 1)]
+
+    # Production c_max edge cases: all-zero -> 1.0, near-zero (5e-7) -> 1.0, threshold (1e-6) -> 1e-6
+    for raw_c, d_c, exp_cmax in ((0.0, 0.0, 1.0), (0.0, 5e-7, 1.0), (0.0, 1e-6, 1e-6)):
+        inst_cm = AllocationInstance(
+            jobs=[job],
+            backend_idx=[0],
+            options=[[opt]],
+            raw_cost=[[raw_c]],
+            defer_cost=[d_c],
+            capacity=np.array([1], dtype=np.int64),
+            demand=np.array([1], dtype=np.int64),
+            global_budget=None,
+            now_tick=0,
+            allow_defer=True,
+            meta={},
+        )
+        qp_cm = builder.build(inst_cm)
+        assert abs(qp_cm.c_max - exp_cmax) < 1e-15
+        assert abs(qp_cm.penalties["A"] - 2.0 * exp_cmax) < 1e-15

@@ -14,6 +14,8 @@ from qrapid.allocation.feasibility import (
     feasible_mask_bits,
     plan_capacity_encoding,
     slack_bit_count,
+    validate_global_budget,
+    validate_int_array,
 )
 from qrapid.core.config import PenaltyConfig
 from qrapid.core.constants import QUBIT_CAP_HARD
@@ -150,11 +152,21 @@ class QuboProblem:
 
     def decode(self, bits: np.ndarray | list[int]) -> Allocation:
         """Decode basis bitstring into Allocation, evaluating feasibility via check_allocation."""
-        arr = np.asarray(bits, dtype=np.uint8).reshape(-1)
-        if arr.shape != (self.n,):
-            raise ContractError(f"Expected bitstring shape ({self.n},), got {arr.shape}")
-        if not np.all((arr == 0) | (arr == 1)):
-            raise ContractError("Bitstring values must be binary (0 or 1)")
+        raw_arr = np.asarray(bits)
+        if raw_arr.ndim != 1 or raw_arr.shape != (self.n,):
+            raise ContractError(f"Expected 1D bitstring shape ({self.n},), got {raw_arr.shape}")
+        if raw_arr.size > 0:
+            if raw_arr.dtype == np.bool_:
+                raise ContractError("Bitstring must use exact integer/binary 0 or 1, not bool")
+            if np.issubdtype(raw_arr.dtype, np.integer):
+                if not np.all((raw_arr == 0) | (raw_arr == 1)):
+                    raise ContractError("Bitstring integer values must be binary (0 or 1)")
+            elif np.issubdtype(raw_arr.dtype, np.floating):
+                if not np.all(np.isfinite(raw_arr)) or not np.all((raw_arr == 0.0) | (raw_arr == 1.0)):
+                    raise ContractError("Bitstring float values must be exact binary (0.0 or 1.0)")
+            else:
+                raise ContractError(f"Unsupported bitstring dtype: {raw_arr.dtype!r}")
+        arr = raw_arr.astype(np.uint8)
 
         assign: list[int] = []
         one_hot_ok = True
@@ -200,14 +212,11 @@ def _validate_instance_for_qubo(inst: AllocationInstance, penalty_cfg: PenaltyCo
     ):
         raise ContractError("AllocationInstance per-job sequence lengths do not match len(jobs)")
 
-    cap_arr = np.asarray(inst.capacity)
-    dem_arr = np.asarray(inst.demand)
-    if cap_arr.ndim != 1 or cap_arr.shape[0] != len(inst.backend_idx):
+    cap_arr = validate_int_array(inst.capacity, name="capacity", min_value=0)
+    dem_arr = validate_int_array(inst.demand, name="demand", min_value=1)
+    if cap_arr.shape[0] != len(inst.backend_idx):
         raise ContractError(f"capacity shape {cap_arr.shape} != ({len(inst.backend_idx)},)")
-    if not np.issubdtype(cap_arr.dtype, np.integer) or np.any(cap_arr < 0):
-        raise ContractError(f"Backend capacities must be non-negative integers, got {cap_arr!r}")
-    if not np.issubdtype(dem_arr.dtype, np.integer) or np.any(dem_arr < 1):
-        raise ContractError(f"Job demands must be positive integers >= 1, got {dem_arr!r}")
+    g_budget = validate_global_budget(inst.global_budget)
 
     for i in range(n_jobs):
         if len(inst.raw_cost[i]) != len(inst.options[i]):
@@ -232,7 +241,7 @@ def _validate_instance_for_qubo(inst: AllocationInstance, penalty_cfg: PenaltyCo
         violations.append(f"kappa_A={penalty_cfg.kappa_A} <= 1")
     if float(penalty_cfg.kappa_B) <= 1.0:
         violations.append(f"kappa_B={penalty_cfg.kappa_B} <= 1")
-    if inst.global_budget is not None:
+    if g_budget is not None:
         violations.append("global_budget_active(decoder_only)")
     return violations
 

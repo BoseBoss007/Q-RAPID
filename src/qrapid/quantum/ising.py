@@ -27,6 +27,10 @@ def qubo_to_ising(qp: QuboProblem) -> IsingProblem:
     Q = np.asarray(qp.Q, dtype=np.float64)
     if Q.shape != (n, n):
         raise ContractError(f"Q shape {Q.shape} != ({n}, {n})")
+    if not np.all(np.isfinite(Q)):
+        raise ContractError("QUBO matrix Q must contain finite values")
+    if n > 1 and np.any(np.abs(np.tril(Q, k=-1)) > 1e-12):
+        raise ContractError("QUBO matrix Q must be upper-triangular (non-zero lower-triangular entries detected)")
 
     a = np.diag(Q)
     upper = np.triu(Q, k=1)

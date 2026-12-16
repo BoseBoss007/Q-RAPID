@@ -16,6 +16,37 @@ if TYPE_CHECKING:
 CapacityClass = Literal["none", "pairwise", "slack"]
 
 
+def validate_global_budget(global_budget: Any) -> float | None:
+    """Validate global_budget is None or a non-bool, finite, non-negative real number."""
+    if global_budget is None:
+        return None
+    if isinstance(global_budget, bool) or not isinstance(global_budget, (int, float, np.number)):
+        raise ContractError(f"Invalid global_budget: expected None or float >= 0, got {global_budget!r}")
+    val = float(global_budget)
+    if not math.isfinite(val) or val < 0.0:
+        raise ContractError(f"Invalid global_budget: expected finite >= 0.0, got {val!r}")
+    return val
+
+
+def validate_int_array(values: Any, *, name: str, min_value: int) -> np.ndarray:
+    """Validate a 1D integer array (rejecting bool, float/fractional, or values < min_value)."""
+    arr = np.asarray(values)
+    if arr.ndim != 1:
+        raise ContractError(f"{name} must be 1D, got shape {arr.shape}")
+    if arr.size == 0:
+        if arr.dtype == np.bool_ or not (
+            np.issubdtype(arr.dtype, np.integer) or np.issubdtype(arr.dtype, np.floating)
+        ):
+            raise ContractError(f"{name} has invalid dtype {arr.dtype!r}")
+        return np.zeros(0, dtype=np.int64)
+    if arr.dtype == np.bool_ or not np.issubdtype(arr.dtype, np.integer):
+        raise ContractError(f"{name} must have integer dtype (no float/bool truncation), got dtype={arr.dtype!r}")
+    out = arr.astype(np.int64)
+    if np.any(out < min_value):
+        raise ContractError(f"{name} values must be >= {min_value}, got {out.tolist()}")
+    return out
+
+
 def _resolve_local_index_map(
     n_local: int,
     backend_idx: Sequence[int] | None,
@@ -94,8 +125,8 @@ def capacity_pairwise_is_exact(
     backend_idx: Sequence[int] | None = None,
 ) -> bool:
     """Return True iff pairwise penalties exactly capture capacity on every local backend (§9.1, §14.3)."""
-    cap_arr = np.asarray(capacity, dtype=np.int64)
-    dem_arr = np.asarray(demand, dtype=np.int64)
+    cap_arr = validate_int_array(capacity, name="capacity", min_value=0)
+    dem_arr = validate_int_array(demand, name="demand", min_value=1)
     jobs_per_backend = _jobs_using_backends(options_by_job, cap_arr, dem_arr, backend_idx=backend_idx)
     for j, job_indices in enumerate(jobs_per_backend):
         demands_j = [int(dem_arr[i]) for i in job_indices]
@@ -120,15 +151,13 @@ def plan_capacity_encoding(
     if capacity_mode not in ("auto", "pairwise", "slack"):
         raise ContractError(f"Unknown capacity_mode: {capacity_mode!r}")
 
-    cap_arr = np.asarray(capacity, dtype=np.int64)
-    dem_arr = np.asarray(demand, dtype=np.int64)
+    cap_arr = validate_int_array(capacity, name="capacity", min_value=0)
+    dem_arr = validate_int_array(demand, name="demand", min_value=1)
     jobs_per_backend = _jobs_using_backends(options_by_job, cap_arr, dem_arr, backend_idx=backend_idx)
 
     plan: dict[int, CapacityClass] = {}
     for j, job_indices in enumerate(jobs_per_backend):
         cap_j = int(cap_arr[j])
-        if cap_j < 0:
-            raise ContractError(f"Backend {j} has negative capacity {cap_j}")
         demands_j = [int(dem_arr[i]) for i in job_indices]
         if sum(demands_j) <= cap_j:
             plan[j] = "none"
@@ -151,9 +180,12 @@ def plan_capacity_encoding(
 
 def slack_bit_count(capacity_j: int) -> int:
     """Return number of binary slack qubits L_j = ceil(log2(Q_j + 1)) for Q_j >= 0."""
-    if capacity_j < 0:
-        raise ContractError(f"Negative capacity {capacity_j}")
-    return int(math.ceil(math.log2(int(capacity_j) + 1)))
+    if isinstance(capacity_j, bool) or not isinstance(capacity_j, (int, np.integer)):
+        raise ContractError(f"Capacity must be an integer >= 0, got {capacity_j!r}")
+    cap_val = int(capacity_j)
+    if cap_val < 0:
+        raise ContractError(f"Negative capacity {cap_val}")
+    return int(math.ceil(math.log2(cap_val + 1)))
 
 
 def qubit_count(
@@ -166,11 +198,12 @@ def qubit_count(
     capacity_mode: Literal["auto", "pairwise", "slack"] = "auto",
 ) -> int:
     """Compute exact QUBO qubit count including assignment, DEFER, and slack bits (§14.3)."""
-    cap_arr = np.asarray(capacity, dtype=np.int64)
+    cap_arr = validate_int_array(capacity, name="capacity", min_value=0)
+    dem_arr = validate_int_array(demand, name="demand", min_value=1)
     enc = plan_capacity_encoding(
         options_by_job,
         cap_arr,
-        demand,
+        dem_arr,
         backend_idx=backend_idx,
         capacity_mode=capacity_mode,
     )
@@ -186,8 +219,12 @@ def check_allocation(inst: AllocationInstance, assign: list[int]) -> tuple[bool,
     if len(assign) != n_jobs:
         return False, [f"assign length {len(assign)} != {n_jobs}"]
 
-    cap_arr = np.asarray(inst.capacity, dtype=np.int64)
-    dem_arr = np.asarray(inst.demand, dtype=np.int64)
+    cap_arr = validate_int_array(inst.capacity, name="capacity", min_value=0)
+    dem_arr = validate_int_array(inst.demand, name="demand", min_value=1)
+    if len(dem_arr) != n_jobs:
+        raise ContractError(f"demand length {len(dem_arr)} != len(jobs) {n_jobs}")
+    g_budget = validate_global_budget(inst.global_budget)
+
     n_local = int(cap_arr.shape[0])
     g_to_l = _resolve_local_index_map(n_local, inst.backend_idx)
 
@@ -214,9 +251,9 @@ def check_allocation(inst: AllocationInstance, assign: list[int]) -> tuple[bool,
         if used[j] > cap_arr[j]:
             reasons.append(f"backend {j}: used {int(used[j])} > capacity {int(cap_arr[j])}")
 
-    if inst.global_budget is not None and total_client_cost > float(inst.global_budget) + 1e-12:
+    if g_budget is not None and total_client_cost > g_budget + 1e-12:
         reasons.append(
-            f"global_budget exceeded: {total_client_cost:.6f} > {float(inst.global_budget):.6f}"
+            f"global_budget exceeded: {total_client_cost:.6f} > {g_budget:.6f}"
         )
 
     return len(reasons) == 0, reasons
@@ -233,8 +270,12 @@ def feasible_mask_bits(
     bits = bits_matrix(n)
     n_states = bits.shape[0]
     n_jobs = len(inst.jobs)
-    cap_arr = np.asarray(inst.capacity, dtype=np.int64)
-    dem_arr = np.asarray(inst.demand, dtype=np.int64)
+    cap_arr = validate_int_array(inst.capacity, name="capacity", min_value=0)
+    dem_arr = validate_int_array(inst.demand, name="demand", min_value=1)
+    if len(dem_arr) != n_jobs:
+        raise ContractError(f"demand length {len(dem_arr)} != len(jobs) {n_jobs}")
+    g_budget = validate_global_budget(inst.global_budget)
+
     n_local = int(cap_arr.shape[0])
     g_to_l = _resolve_local_index_map(n_local, inst.backend_idx)
 
@@ -258,13 +299,13 @@ def feasible_mask_bits(
         opt = inst.options[i][opt_idx]
         local_j = g_to_l[int(opt.backend_idx)]
         used_by_backend[local_j] += int(dem_arr[i]) * col
-        if inst.global_budget is not None:
+        if g_budget is not None:
             total_cost += float(opt.client_cost) * col.astype(np.float64)
 
     for i in range(n_jobs):
         mask &= job_sums[i] == 1
     for j in range(n_local):
         mask &= used_by_backend[j] <= int(cap_arr[j])
-    if inst.global_budget is not None:
-        mask &= total_cost <= float(inst.global_budget) + 1e-12
+    if g_budget is not None:
+        mask &= total_cost <= g_budget + 1e-12
     return mask

@@ -9,7 +9,7 @@ import numpy as np
 
 from qrapid.allocation.costs import raw_cost_matrix, resolve_e_ref
 from qrapid.allocation.eligibility import eligible_options_with_stats
-from qrapid.allocation.feasibility import plan_capacity_encoding, qubit_count
+from qrapid.allocation.feasibility import plan_capacity_encoding, qubit_count, validate_global_budget
 from qrapid.core.config import ObjectiveWeights
 from qrapid.core.constants import MAX_ELIGIBLE_PER_JOB
 from qrapid.core.errors import ContractError
@@ -54,6 +54,7 @@ def build_instance(
         raise ContractError(f"qubit_cap must be non-negative, got {qubit_cap}")
     if max_window < 1:
         raise ContractError(f"max_window must be >= 1, got {max_window}")
+    g_budget = validate_global_budget(global_budget)
 
     ordered = _order_queue(queue, policy)
     if not ordered:
@@ -152,7 +153,7 @@ def build_instance(
         defer_cost=defer_cost,
         capacity=capacity,
         demand=demand,
-        global_budget=global_budget,
+        global_budget=g_budget,
         now_tick=int(now),
         allow_defer=bool(allow_defer),
         meta={

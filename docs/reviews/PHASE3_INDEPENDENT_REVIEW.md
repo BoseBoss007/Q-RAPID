@@ -127,3 +127,56 @@ All six test invocations below were **independently re-executed by this audit** 
 **Recommendation: `REVISE`**
 
 **Reasoning:** The core mathematical derivations, objective formulas, conditional slack-mode theorem boundaries, capacity encodings, `E_ref` policy, and V2 §9.3–§9.4 randomized verifications are implemented cleanly and accurately, and all 49 current tests pass upon independent re-execution. However, the audit uncovered two real contract-integrity bugs under edge-case inputs (`decode()` silent `uint8` float/overflow truncation and `global_budget=NaN` breaking `feasible_mask()` vs `check_allocation()` equivalence), silent lower-triangle/float truncation in `qubo_to_ising` and `feasibility.py`, missing adversarial boundary tests in Gate 3, and missing inline reproduction code for the `seed=707`/`808` empirical numbers in `docs/FINDINGS.md`. Fixing these targeted issues before Phase 4 ensures `solvers/` and `quantum/vqe.py` build on hardened contracts.
+
+---
+
+## Supplementary Technical Audit — Verification of Phase 3 Review Fixes (`633cf56`, `86899e4`, `b5c96ad`)
+
+- **Latest Implementation Commit:** `b5c96ad48d7dc38a52d08febc3ac31dc45c5beff` (`phase-3-review: guard raw_cost, defer_cost, kappa, and Q against complex/overflow inputs`)
+- **Review-Fix Commit Chain Audited:**
+  - `633cf56a2384174c8364e9749265836b34b1155a` (`phase-3-review: harden allocation and QUBO contracts`)
+  - `86899e4376e0fc419167a2685f469c14b26b1ae3` (`phase-3-review: reject complex numbers and overflowing integers`)
+  - `b5c96ad48d7dc38a52d08febc3ac31dc45c5beff` (`phase-3-review: guard raw_cost, defer_cost, kappa, and Q against complex/overflow inputs`)
+- **Preservation Note:** The original §§1–9 audit of `00c72b6` and its historical `Recommendation: REVISE` above remain untouched and reflect the state prior to the `phase-3-review` commits.
+
+### S.1 Re-Review of Findings F-1 Through F-7 Against `b5c96ad`
+
+| Finding | Original Severity | Status at `b5c96ad` | Verification Evidence (`file:line`) |
+|---|---|---|---|
+| **F-1** | HIGH | **Resolved** | `src/qrapid/quantum/qubo.py:153-169` validates 1D shape `(n,)`, rejects `bool` and unsupported dtypes, checks exact `0`/`1` on integer dtypes and `isfinite` `0.0`/`1.0` on floating dtypes *before* casting to `uint8`. Verified by `test_f1_decode_strict_binary_and_shape_validation` (`tests/test_phase3_allocation_qubo_ising.py:1010-1052`) and `test_complex_and_large_integer_validation`. |
+| **F-2** | HIGH | **Resolved** | `src/qrapid/allocation/feasibility.py:19-31` (`validate_global_budget`) accepts only `None` or non-bool, non-complex, finite numbers `>= 0.0`, catching `OverflowError` on huge integers and raising `ContractError`. Applied uniformly in `build_instance` (`model.py:57`), `check_allocation` (`feasibility.py:231`), `feasible_mask_bits` (`feasibility.py:282`), and `_validate_instance_for_qubo` (`qubo.py:232`). Verified by `test_f2_f5_global_budget_and_integer_validation_consistency` (`1055-1155`). |
+| **F-3** | MEDIUM | **Resolved** | Added 5 `@pytest.mark.gate3` regression/adversarial test functions in `tests/test_phase3_allocation_qubo_ising.py:1010-1437` covering empty/mismatched `AllocationInstance`s, invalid `capacity`/`demand`/`raw_cost`/`defer_cost`/`kappa`, `Q_j = 0`, forced `"pairwise"` inside `build_instance`, malformed/incomplete calibration JSON, mixed-mode (`none`/`pairwise`/`slack`) `var_index` layout, production `c_max < 1e-6`, and complex/oversized-integer cases. |
+| **F-4** | MEDIUM | **Resolved** | `src/qrapid/quantum/ising.py:27-43` (`qubo_to_ising`) validates real integer/floating dtype before `float64` conversion (no silent `ComplexWarning` cast), catches `OverflowError`, asserts finiteness of `Q` and `qp.offset` (`_validate_finite_real`), and raises `ContractError` if `np.any(np.abs(np.tril(Q, k=-1)) > 1e-12)`. Verified by `test_f4_qubo_to_ising_rejects_lower_triangular_and_nonfinite` (`1158-1179`) and `test_complex_and_large_integer_validation` (`1431-1437`). |
+| **F-5** | LOW | **Resolved** | `src/qrapid/allocation/feasibility.py:34-52, 186-193` (`validate_int_array`, `slack_bit_count`) rejects bool, complex, float/fractional, `< min_value`, and `uint64 > int64.max` overflow across `capacity_pairwise_is_exact`, `plan_capacity_encoding`, `qubit_count`, `check_allocation`, and `feasible_mask_bits`. Verified by `test_f2_f5_global_budget_and_integer_validation_consistency` (`1129-1155`). |
+| **F-6** | LOW | **Resolved** | Committed standalone deterministic reproduction script `scripts/probe_phase3_slack_traps.py` (`seed=707`, `seed=808`) and linked its command `.venv/bin/python scripts/probe_phase3_slack_traps.py` in `docs/FINDINGS.md:53-57`. Re-executed at `b5c96ad` with identical outputs. |
+| **F-7** | LOW | **Resolved** | `src/qrapid/allocation/costs.py:78-79, 98-100, 144-169` (`option_raw_cost`, `raw_cost_matrix`) raises `ContractError` on missing keys, out-of-range backend indices, invalid `slots` (`bool`, non-int, `< 1`), invalid container types, and non-finite computed costs. Verified by `test_f3_f7_adversarial_malformed_instances_boundaries_and_costs` (`1182-1203`). *(Retains explicit `max(1, free_slots_after + 1)` fallback only when both `slots_by_backend` and `backends` are omitted.)* |
+
+### S.2 Complex-Number and Oversized-Integer Validation Coverage (`b5c96ad`)
+`test_complex_and_large_integer_validation` (`tests/test_phase3_allocation_qubo_ising.py:1338-1437`) verifies that `ContractError` (never `TypeError`, `OverflowError`, or silent truncation) is raised across:
+- `QuboProblem.decode()`: `[1+0j, 0+0j]`, `np.array([1+0j, 0j], complex128)`, `[2**53+1, 0]`, `[2**60, 0]`, `[2**100, 0]`, `[float(2**53), 0.0]`, `[257, 0]`.
+- `E_ref` (`raw_cost_matrix`) & `global_budget` (`QuboBuilder.build`, `check_allocation`, `feasible_mask_bits`, `build_instance`): `1+2j`, `58.5+0j`, `np.complex128(58.5+0j)`, `10**400`, `2**1024`.
+- `capacity` & `demand` (`capacity_pairwise_is_exact`, `plan_capacity_encoding`, `qubit_count`, `check_allocation`, `feasible_mask_bits`, `QuboBuilder.build`): `np.complex128([1+0j])`, `np.array([2**100], object)`, `np.array([2**63+1], uint64)`.
+- `raw_cost`, `defer_cost`, `PenaltyConfig.model_construct(kappa_A=...)` (`_validate_instance_for_qubo`), and `qubo_to_ising()`: `1+2j`, `np.complex128(2+0j)`, `10**400`, `2**1024`.
+
+### S.3 Local Execution Results at `b5c96ad`
+*(Identified explicitly as local execution results in `.venv/bin/python`, not external CI runs.)*
+- `make gate-0`: **7 passed**, 47 deselected (`17.98 s`)
+- `make gate-1`: **6 passed**, 48 deselected (`1.84 s`)
+- `make gate-2`: **20 passed**, 34 deselected (`4.38 s`)
+- `make gate-3`: **15 passed**, 39 deselected (`3.12 s`)
+- `.venv/bin/python -m pytest -q -m "review"`: **6 passed**, 48 deselected (`1.43 s`)
+- `make test`: **54 passed** (`21.53 s`)
+- `.venv/bin/python scripts/probe_phase3_slack_traps.py`: exited `0`, reproducing `kap=1.0: fail_global=105/500`, `kap ∈ {1.5, 2.0, 4.0, 8.0}: fail_global=0/500`, `kap=2.0: strict_trap_insts=315 plateau_insts=195 total_strict_traps=819`, and `global_budget slack: checked=200 fail_at_k2=80 tuned_recovered=120`.
+
+### S.4 Repository Integrity, Tag Verification, and Phase 4+ Isolation
+- **Ancestry & Sync:** `main` and `origin/main` align at `b5c96ad48d7dc38a52d08febc3ac31dc45c5beff` (on top of `86899e4` → `633cf56` → `00c72b6` → `7b5baca` → `87e9e29`).
+- **Tag targets (local vs. `origin`):**
+  - `gate-2-green` → local commit `6d57a1dc369ba2c57b83a34a658fa83bad9a292d`; remote `origin` `refs/tags/gate-2-green` = `6d57a1dc369ba2c57b83a34a658fa83bad9a292d`.
+  - `gate-2-approved` → local annotated tag `5cc6c24ceff523c63cf30d085865081ee217f4c8` targeting commit `87e9e29ab7405d068c6590d1cb630b9b550f2a1c` (local-only; not pushed to `origin`).
+  - `gate-3-green` → local annotated tag `92bc3567a665090e818bf81fb6a026486fe4c69c` targeting commit `00c72b6ffedcf2edc9ff871c9ca5feebff011b91` (local-only; preserved untouched, not moved or overwritten).
+  - No Gate 3 approval tag has been created.
+- **Phase 4+ modules (`src/qrapid/solvers/*` and `src/qrapid/quantum/{ansatz,decoder,engines,qaoa,resources,sampling,vqe}.py`):** Verified `0` bytes each.
+
+### S.5 Supplementary Recommendation
+- **Recommendation (on `b5c96ad`):** **`PROCEED`** (ready for human Gate 3 approval; all blocking findings F-1..F-3 and non-blocking hardenings F-4..F-7 have been resolved, verified locally, and tested without weakening any assertions).
+

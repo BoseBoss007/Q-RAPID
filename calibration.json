@@ -1,0 +1,202 @@
+{
+  "created_utc": "2026-12-16T02:48:02.063950+00:00",
+  "current_process_rss_mb": 401.09375,
+  "feasibility_estimates": {
+    "ddqn_est_3000_episodes_min": 7.493162139580817,
+    "ddqn_est_episode_s_at_n12": 0.14986324279161634,
+    "ddqn_est_evals_per_episode": 170,
+    "note": "Exact Mode-R PPO VQE step latency will be measured in Phase 7 after simulator + VQE integration."
+  },
+  "mem_ceiling_mb": 512,
+  "memory_model_vs_measured": [
+    {
+      "baseline_rss_mb": 286.640625,
+      "delta_rss_mb": 0.046875,
+      "mode": "numpy",
+      "model_estimate_bytes": 4992,
+      "model_estimate_mb": 0.0047607421875,
+      "n": 6,
+      "n_gates": 24,
+      "peak_rss_mb": 286.6875,
+      "statevector_bytes": 1024
+    },
+    {
+      "baseline_rss_mb": 287.359375,
+      "delta_rss_mb": 120.015625,
+      "mode": "pennylane_backprop",
+      "model_estimate_bytes": 30592,
+      "model_estimate_mb": 0.0291748046875,
+      "n": 6,
+      "n_gates": 24,
+      "peak_rss_mb": 407.375,
+      "statevector_bytes": 1024
+    },
+    {
+      "baseline_rss_mb": 286.828125,
+      "delta_rss_mb": 0.03125,
+      "mode": "numpy",
+      "model_estimate_bytes": 41472,
+      "model_estimate_mb": 0.03955078125,
+      "n": 9,
+      "n_gates": 24,
+      "peak_rss_mb": 286.859375,
+      "statevector_bytes": 8192
+    },
+    {
+      "baseline_rss_mb": 286.515625,
+      "delta_rss_mb": 120.234375,
+      "mode": "pennylane_backprop",
+      "model_estimate_bytes": 246272,
+      "model_estimate_mb": 0.23486328125,
+      "n": 9,
+      "n_gates": 24,
+      "peak_rss_mb": 406.75,
+      "statevector_bytes": 8192
+    },
+    {
+      "baseline_rss_mb": 286.625,
+      "delta_rss_mb": 0.046875,
+      "mode": "numpy",
+      "model_estimate_bytes": 344064,
+      "model_estimate_mb": 0.328125,
+      "n": 12,
+      "n_gates": 24,
+      "peak_rss_mb": 286.671875,
+      "statevector_bytes": 65536
+    },
+    {
+      "baseline_rss_mb": 286.546875,
+      "delta_rss_mb": 120.09375,
+      "mode": "pennylane_backprop",
+      "model_estimate_bytes": 1982464,
+      "model_estimate_mb": 1.890625,
+      "n": 12,
+      "n_gates": 24,
+      "peak_rss_mb": 406.640625,
+      "statevector_bytes": 65536
+    },
+    {
+      "baseline_rss_mb": 286.78125,
+      "delta_rss_mb": 0.015625,
+      "mode": "numpy",
+      "model_estimate_bytes": 1409024,
+      "model_estimate_mb": 1.34375,
+      "n": 14,
+      "n_gates": 24,
+      "peak_rss_mb": 286.796875,
+      "statevector_bytes": 262144
+    },
+    {
+      "baseline_rss_mb": 286.875,
+      "delta_rss_mb": 122.6875,
+      "mode": "pennylane_backprop",
+      "model_estimate_bytes": 7962624,
+      "model_estimate_mb": 7.59375,
+      "n": 14,
+      "n_gates": 24,
+      "peak_rss_mb": 409.5625,
+      "statevector_bytes": 262144
+    }
+  ],
+  "qubit_levels": [
+    6,
+    9,
+    12,
+    14
+  ],
+  "simulator_calibration": {
+    "lambda_base": null,
+    "profit_scale_S_P": null,
+    "status": "pending_phase_2_simulator"
+  },
+  "timing": {
+    "12": {
+      "numpy_fastsim_style": {
+        "mean_eval_ms": 0.5874308399506845,
+        "n_gates": 46,
+        "repeats": 100
+      },
+      "pennylane_backprop": {
+        "mean_eval_ms": 7.287020849980763,
+        "n_gates": 46,
+        "repeats": 20
+      },
+      "pennylane_default": {
+        "mean_eval_ms": 3.4173729498434113,
+        "n_gates": 46,
+        "repeats": 20
+      },
+      "pennylane_lightning": {
+        "mean_eval_ms": 0.8893271002307301,
+        "n_gates": 46,
+        "repeats": 20
+      }
+    },
+    "14": {
+      "numpy_fastsim_style": {
+        "mean_eval_ms": 1.5037583332741633,
+        "n_gates": 54,
+        "repeats": 30
+      },
+      "pennylane_backprop": {
+        "mean_eval_ms": 14.069557375478325,
+        "n_gates": 54,
+        "repeats": 8
+      },
+      "pennylane_default": {
+        "mean_eval_ms": 5.216823000409931,
+        "n_gates": 54,
+        "repeats": 8
+      },
+      "pennylane_lightning": {
+        "mean_eval_ms": 1.3466041255014716,
+        "n_gates": 54,
+        "repeats": 8
+      }
+    },
+    "6": {
+      "numpy_fastsim_style": {
+        "mean_eval_ms": 0.09443583003303502,
+        "n_gates": 22,
+        "repeats": 100
+      },
+      "pennylane_backprop": {
+        "mean_eval_ms": 2.519775000109803,
+        "n_gates": 22,
+        "repeats": 20
+      },
+      "pennylane_default": {
+        "mean_eval_ms": 0.983610450202832,
+        "n_gates": 22,
+        "repeats": 20
+      },
+      "pennylane_lightning": {
+        "mean_eval_ms": 0.46436045013251714,
+        "n_gates": 22,
+        "repeats": 20
+      }
+    },
+    "9": {
+      "numpy_fastsim_style": {
+        "mean_eval_ms": 0.17999625000811648,
+        "n_gates": 34,
+        "repeats": 100
+      },
+      "pennylane_backprop": {
+        "mean_eval_ms": 4.0564917002484435,
+        "n_gates": 34,
+        "repeats": 20
+      },
+      "pennylane_default": {
+        "mean_eval_ms": 1.6014479500881862,
+        "n_gates": 34,
+        "repeats": 20
+      },
+      "pennylane_lightning": {
+        "mean_eval_ms": 0.6493646000308217,
+        "n_gates": 34,
+        "repeats": 20
+      }
+    }
+  }
+}

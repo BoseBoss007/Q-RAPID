@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qrapid"
+version = "0.1.0"
+description = "Q-RAPID / RAQO: Reinforcement Learning-Based Adaptive Quantum Optimization for Resource Allocation in Quantum Cloud Environments"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[project.scripts]
+qrapid = "qrapid.core.runtime:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,17 @@
+.venv/
+mlruns/
+mlflow.db
+qrapid.db
+results/
+models/
+data/traces/
+data/solver_dataset/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.DS_Store
+!data/**/.gitkeep
+!models/.gitkeep
+!results/.gitkeep

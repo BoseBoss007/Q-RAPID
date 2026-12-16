@@ -1,8 +1,10 @@
-# Phase 5 Gate 5 Human Sign-off Report (Pending Approval)
+# Phase 5 Gate 5 Human Sign-off Report
 
 - **Project:** Q-RAPID / RAQO
 - **Phase:** 5 (Quantum Simulation, Policy A Routing, Resource Accounting, VQE, QAOA, Sampling, Decoding, `solve_round` Quantum Route, Static Track-A Harness)
 - **Baseline Commit:** `db6eca93927c80693d957e92ff637a42b4ab4282` (`main` at Gate 4 sign-off)
+- **Approved Phase 5 Implementation Commit:** `822a1c7cecf2314775dd9d80758939c15c508f74` (`phase-5: implement quantum simulation, Policy A routing, VQE, QAOA, fallback, and Track A`)
+- **Gate 5 Immutable Annotated Tag:** `gate-5-green` (`0bf45e9c43a8aef4956e9862a34a5bc09ea5e6c3`) → target `822a1c7cecf2314775dd9d80758939c15c508f74`
 - **Design Review & Governance:** `docs/reviews/R2_quantum_vqe.md` (`Decision: PROCEED`, Draft 6), `docs/reviews/R2_HUMAN_SIGNOFF.md`, `docs/adr/ADR-0004-phase5-quantum-engines-vqe-qaoa.md`, `docs/CONTRACT_CHANGES.md` (`CC-004`–`CC-007`), `docs/DEVIATIONS.md` (`DEV-005`–`DEV-006`), `docs/FINDINGS.md`, `docs/THREATS_TO_VALIDITY.md` (§9)
 - **Independent Implementation Audit:** `docs/reviews/PHASE5_INDEPENDENT_REVIEW.md` (`REVISE` -> **`PROCEED`**; `0` BLOCKING, `0` HIGH, `0` MEDIUM, `0` open LOW findings)
 - **Preserved Historical Immutable Tags:**
@@ -12,8 +14,8 @@
   - `gate-2-approved`: `5cc6c24ceff523c63cf30d085865081ee217f4c8`
   - `gate-3-green`: `92bc3567a665090e818bf81fb6a026486fe4c69c`
   - `gate-4-green`: `e11d6a94f4fc1a72ee6499f7d24e5170f1a7e687` (`6464adf963989ddd719503a3ef77adcf21369be4`)
-- **Decision:** **`PENDING` (Awaiting explicit human Gate 5 approval before beginning Phase 6 `R3` design review)**
-- **Reviewer:** Pending human project-owner approval
+- **Decision:** **`APPROVED`**
+- **Approved by:** Project owner (explicit Gate 5 approval of commit `822a1c7cecf2314775dd9d80758939c15c508f74` and tag `gate-5-green`)
 - **Date:** 2026-12-16
 
 ---
@@ -59,6 +61,6 @@
 
 ---
 
-## Sign-off Status
+## Gate Decision
 
-Gate 5 is technically green and independently verified. Phase 6 (`R3` DDQN design review and implementation) has **not** started; all Phase 6–12 stubs remain `0` bytes. Awaiting explicit human Gate 5 approval (`PROCEED` to Phase 6 `R3`).
+Phase 5 (Gate 5) is explicitly **APPROVED** (`2026-12-16`) on commit `822a1c7cecf2314775dd9d80758939c15c508f74` (`gate-5-green`). Authorization is granted solely for **Phase 6 R3 design review** (DDQN adaptive quantum ansatz controller, DESIGN ONLY); Phase 6 implementation and all Phase 6–12 stubs remain `0` bytes until R3 receives explicit human `PROCEED` approval.

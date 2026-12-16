@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from enum import Enum
 from typing import Any, Literal
@@ -11,12 +12,18 @@ import numpy as np
 from qrapid.allocation.feasibility import qubit_count
 from qrapid.core.config import Config
 from qrapid.core.errors import ContractError, InfeasibleInstance, QubitBudgetExceeded
-from qrapid.core.seeding import derive_seed
+from qrapid.core.seeding import derive_seed, make_rng
 from qrapid.core.types import DEFER, AllocationInstance, RoundSolution, SolverTelemetry
+from qrapid.quantum.ansatz import OptimizerDeviceSpec, device_edges, fixed_hea
+from qrapid.quantum.decoder import decode_bits
 from qrapid.quantum.qubo import QuboBuilder
+from qrapid.quantum.sampling import best_feasible, rank_candidates
+from qrapid.quantum.vqe import VQEConfig, build_fast_engine_for_device, run_vqe
 from qrapid.solvers._common import make_checked_allocation, validate_allocation_instance
 from qrapid.solvers.cpsat import solve_cpsat
 from qrapid.solvers.heuristics import brute_force, greedy
+
+logger = logging.getLogger(__name__)
 
 
 class FallbackReason(str, Enum):
@@ -139,8 +146,8 @@ def solve_round(
     surrogate: Any = None,
     prev_telemetry: SolverTelemetry | None = None,
 ) -> RoundSolution:
-    """Execute one round of layer-B allocation (§10.3; Phase 4 implements classical & qubit-cap branches)."""
-    _ = (controller, quality_guard_tau, surrogate)
+    """Execute one round of layer-B allocation (§10.3; Phase 5 implements fixed-controller quantum_first)."""
+    _ = surrogate
     t_total_0 = time.perf_counter()
 
     if route not in ("classical", "quantum_first"):
@@ -156,8 +163,25 @@ def solve_round(
     if mode == "surrogate":
         raise NotImplementedError("Surrogate solver mode requires Phase 7 surrogate module.")
 
+    t_greedy_0 = time.perf_counter()
     greedy_sol = greedy(inst)
+    greedy_wall = float(time.perf_counter() - t_greedy_0)
     cpsat_seed = derive_seed(int(rng.integers(0, 2**31 - 1)), "cpsat", inst.now_tick)
+
+    t_qubo = 0.0
+    t_design = 0.0
+    t_vqe = 0.0
+    t_decode = 0.0
+    cpsat_wall = 0.0
+    n_circuit_evals = 0
+    n_1q = 0
+    n_2q = 0
+    depth = 0
+    p_alloc_feas: float | None = None
+    p_qubo_consistent: float | None = None
+    q_cand_feas: bool | None = None
+    q_cand_obj: float | None = None
+    c_scale = max(1.0, float(len(inst.jobs)))
 
     if route == "classical":
         alloc, solver_used, fb_reason, cpsat_wall = _run_classical_chain(
@@ -170,8 +194,9 @@ def solve_round(
         )
         n_qubits_out = 0
         route_int = 0
+        modelled_latency_s = float(cpsat_wall)
     else:
-        # route == "quantum_first": check hard qubit cap first (§10.3 step 2)
+        route_int = 1
         try:
             n_req = qubit_count(
                 inst.options,
@@ -193,29 +218,150 @@ def solve_round(
                 greedy_sol=greedy_sol,
             )
             n_qubits_out = int(n_req) if "n_req" in locals() else int(cfg.qubit_cap_hard) + 1
-            route_int = 1
+            modelled_latency_s = float(cpsat_wall)
         else:
-            raise NotImplementedError(
-                "Live quantum_first VQE execution within qubit_cap_hard requires Phase 5 VQE/sampling modules."
-            )
+            if n_req == 0:
+                alloc, solver_used, fb_reason, cpsat_wall = _run_classical_chain(
+                    inst,
+                    cfg,
+                    cpsat_seed,
+                    primary_reason=FallbackReason.NO_FEASIBLE_CANDIDATE,
+                    greedy_sol_obj=greedy_sol.objective,
+                    greedy_sol=greedy_sol,
+                )
+                n_qubits_out = 0
+                modelled_latency_s = float(cpsat_wall)
+            else:
+                t_q0 = time.perf_counter()
+                qp = QuboBuilder(cfg.penalties, qubit_cap=int(cfg.qubit_cap_hard)).build(inst)
+                t_qubo = float(time.perf_counter() - t_q0)
+                n_qubits_out = int(qp.n)
+                c_scale = max(1e-9, float(len(inst.jobs)) * max(1.0, float(qp.c_max)))
+
+                budget = cfg.budgets[budget_level]
+                opt_dev = (
+                    controller.device
+                    if controller is not None and isinstance(getattr(controller, "device", None), OptimizerDeviceSpec)
+                    else OptimizerDeviceSpec(topology="ring", noise_level=0)
+                )
+
+                t_d0 = time.perf_counter()
+                construction_evals = 0
+                theta_warm: np.ndarray | None = None
+                try:
+                    if controller is not None and hasattr(controller, "design"):
+                        design_rng = make_rng(derive_seed(int(rng.integers(0, 2**31 - 1)), "design", inst.now_tick))
+                        spec, construction_evals, theta_warm = controller.design(qp, budget, opt_dev, design_rng)
+                    elif controller == "fixed_hea_onehot" or (
+                        isinstance(controller, str) and "onehot" in controller
+                    ):
+                        spec = fixed_hea(qp.n, 2, device_edges(opt_dev.topology, qp.n), init="onehot_w")
+                    else:
+                        spec = fixed_hea(qp.n, 2, device_edges(opt_dev.topology, qp.n), init="hadamard")
+                    t_design = float(time.perf_counter() - t_d0)
+
+                    rem_evals = max(1, int(budget.max_evals) - int(construction_evals))
+                    vqe_seed = derive_seed(int(rng.integers(0, 2**31 - 1)), "vqe", inst.now_tick)
+                    vqe_cfg = VQEConfig(
+                        optimizer="cobyla",
+                        mode="ideal",
+                        max_evals=rem_evals,
+                        shots_final=int(budget.shots_final),
+                        time_limit_s=float(budget.time_limit_s),
+                        seed=vqe_seed,
+                    )
+                    engine = build_fast_engine_for_device(qp.n, opt_dev, qp=qp)
+                    t_v0 = time.perf_counter()
+                    vqe_res = run_vqe(qp, spec, engine, vqe_cfg, make_rng(vqe_seed), theta0=theta_warm)
+                    t_vqe = float(time.perf_counter() - t_v0)
+                except Exception as exc:
+                    t_design = float(time.perf_counter() - t_d0) if t_design == 0.0 else t_design
+                    logger.warning("VQE route raised exception; invoking CP-SAT fallback: %s", exc)
+                    alloc, solver_used, fb_reason, cpsat_wall = _run_classical_chain(
+                        inst,
+                        cfg,
+                        cpsat_seed,
+                        primary_reason=FallbackReason.VQE_EXCEPTION,
+                        greedy_sol_obj=greedy_sol.objective,
+                        greedy_sol=greedy_sol,
+                    )
+                    modelled_latency_s = float(cpsat_wall)
+                else:
+                    t_dec0 = time.perf_counter()
+                    cands = rank_candidates(vqe_res.samples, qp, top_k=64)
+                    q_best = best_feasible(cands)
+                    t_decode = float(time.perf_counter() - t_dec0)
+
+                    n_circuit_evals = int(construction_evals) + int(vqe_res.n_evals)
+                    n_1q = int(vqe_res.counts["n_1q"])
+                    n_2q = int(vqe_res.counts["n_2q"])
+                    depth = int(vqe_res.counts["depth"])
+                    p_alloc_feas = float(vqe_res.p_alloc_feas)
+                    p_qubo_consistent = float(vqe_res.p_qubo_consistent)
+                    q_cand_feas = q_best is not None
+                    q_cand_obj = float(q_best.objective) if q_best is not None else None
+
+                    timing = cfg.opt_device_timing
+                    per_eval_s = float(timing.get("shots_per_eval", 1024)) * float(
+                        timing.get("t_shot_s", 0.0005)
+                    ) + float(timing.get("t_overhead_s", 0.3))
+                    vqe_modelled_s = float(n_circuit_evals) * per_eval_s
+
+                    if q_best is None:
+                        reason = (
+                            FallbackReason.VQE_TIMEOUT
+                            if vqe_res.timed_out
+                            else FallbackReason.NO_FEASIBLE_CANDIDATE
+                        )
+                        alloc, solver_used, fb_reason, cpsat_wall = _run_classical_chain(
+                            inst,
+                            cfg,
+                            cpsat_seed,
+                            primary_reason=reason,
+                            greedy_sol_obj=greedy_sol.objective,
+                            greedy_sol=greedy_sol,
+                        )
+                        modelled_latency_s = vqe_modelled_s + float(cpsat_wall)
+                    elif (
+                        quality_guard_tau is not None
+                        and float(q_best.objective) - float(greedy_sol.objective)
+                        > float(quality_guard_tau) * max(1.0, abs(float(greedy_sol.objective)))
+                    ):
+                        if greedy_sol.feasible:
+                            alloc = greedy_sol
+                            solver_used = "greedy"
+                            fb_reason = FallbackReason.QUALITY_GUARD.value
+                            modelled_latency_s = vqe_modelled_s + greedy_wall
+                        elif inst.allow_defer:
+                            alloc = make_checked_allocation(inst, [DEFER] * len(inst.jobs))
+                            solver_used = "defer_all"
+                            fb_reason = FallbackReason.QUALITY_GUARD.value
+                            modelled_latency_s = vqe_modelled_s + greedy_wall
+                        else:
+                            raise InfeasibleInstance(
+                                "Quality guard rejected VQE candidate and greedy is infeasible with allow_defer=False"
+                            )
+                    else:
+                        alloc = decode_bits(q_best.bits, qp)
+                        solver_used = "vqe"
+                        fb_reason = FallbackReason.NONE.value
+                        modelled_latency_s = vqe_modelled_s
 
     oracle_obj: float | None = None
     if benchmark_oracle:
         oracle_obj = _compute_oracle_objective(inst, cfg, n_qubits_cap=int(cfg.qubit_cap_hard))
 
     total_wall = float(time.perf_counter() - t_total_0)
-    # Approximate cost normalisation scale for telemetry EMA when QUBO isn't built on classical route
-    c_scale = max(1.0, float(len(inst.jobs)))
     telemetry = _update_telemetry(
         prev_telemetry,
         fallback_reason=fb_reason,
         route_int=route_int,
         budget_level=budget_level,
-        modelled_latency_s=cpsat_wall,
+        modelled_latency_s=modelled_latency_s,
         sol_obj=alloc.objective,
         greedy_obj=greedy_sol.objective,
         c_scale=c_scale,
-        p_alloc_feas=None,
+        p_alloc_feas=p_alloc_feas,
     )
 
     return RoundSolution(
@@ -225,23 +371,23 @@ def solve_round(
         fallback_reason=fb_reason,
         n_qubits=n_qubits_out,
         budget_level=int(budget_level),
-        n_circuit_evals=0,
-        n_1q=0,
-        n_2q=0,
-        depth=0,
-        p_alloc_feas=None,
-        p_qubo_consistent=None,
-        quantum_candidate_feasible=None,
-        quantum_candidate_objective=None,
+        n_circuit_evals=n_circuit_evals,
+        n_1q=n_1q,
+        n_2q=n_2q,
+        depth=depth,
+        p_alloc_feas=p_alloc_feas,
+        p_qubo_consistent=p_qubo_consistent,
+        quantum_candidate_feasible=q_cand_feas,
+        quantum_candidate_objective=q_cand_obj,
         greedy_objective=float(greedy_sol.objective),
         oracle_objective=oracle_obj,
-        modelled_latency_s=float(cpsat_wall),
+        modelled_latency_s=float(modelled_latency_s),
         laptop_wall_s={
             "instance": 0.0,
-            "qubo": 0.0,
-            "design": 0.0,
-            "vqe": 0.0,
-            "decode": 0.0,
+            "qubo": float(t_qubo),
+            "design": float(t_design),
+            "vqe": float(t_vqe),
+            "decode": float(t_decode),
             "cpsat": float(cpsat_wall),
             "total": total_wall,
         },

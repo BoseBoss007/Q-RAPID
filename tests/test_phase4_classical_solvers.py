@@ -464,10 +464,11 @@ def test_fallback_classical_branches_timeout_defer_all_and_infeasible(
     with pytest.raises(InfeasibleInstance):
         solve_round(inst_no_def, "classical", 1, cfg, controller=None, rng=make_rng(5))
 
-    # 6. Phase 5/7 unimplemented routes raise NotImplementedError cleanly
+    # 6. Phase 5 live quantum_first executes within qubit_cap_hard; Phase 7 surrogate remains unimplemented (CC-007)
     monkeypatch.undo()
-    with pytest.raises(NotImplementedError):
-        solve_round(inst, "quantum_first", 1, cfg, controller=None, rng=make_rng(6))
+    sol_q = solve_round(inst, "quantum_first", 1, cfg, controller=None, rng=make_rng(6))
+    assert sol_q.allocation.feasible
+    assert sol_q.solver_used in ("vqe", "cpsat", "greedy", "defer_all")
     with pytest.raises(NotImplementedError):
         solve_round(inst, "classical", 1, cfg, controller=None, rng=make_rng(6), mode="surrogate")
 
@@ -670,15 +671,18 @@ def test_reward_calibration_hygiene_and_phase4_import_isolation(tmp_path: Path) 
     with pytest.raises(ContractError):
         verify_rows_hygiene([{"solver_mode": "real", "privileged_reward": 0, "observation_mode": "exact_sim"}])
 
-    # Cross-cutting import isolation & zero-byte future-phase stubs check
-    forbidden_modules = (
+    # Cross-cutting import isolation: Phases 6-12 remain forbidden everywhere; Phase 5 quantum solver modules
+    # remain forbidden outside solvers/fallback.py (CC-007 activates quantum_first in fallback.py for Phase 5).
+    phase6_plus_forbidden = (
         "qrapid.extensions",
         "qrapid.surrogate",
+        "qrapid.agents.ddqn",
+        "qrapid.raqo",
+    )
+    phase5_quantum_mods = (
         "qrapid.quantum.vqe",
         "qrapid.quantum.qaoa",
         "qrapid.quantum.engines",
-        "qrapid.agents.ddqn",
-        "qrapid.raqo",
     )
     for pkg in ("core", "envs", "allocation", "solvers", "metrics", "baselines"):
         for py_file in (REPO_ROOT / "src" / "qrapid" / pkg).glob("*.py"):
@@ -691,8 +695,11 @@ def test_reward_calibration_hygiene_and_phase4_import_isolation(tmp_path: Path) 
                 else:
                     continue
                 for mod_name in names:
-                    for forb in forbidden_modules:
+                    for forb in phase6_plus_forbidden:
                         assert not mod_name.startswith(forb), f"{py_file} imports forbidden {mod_name}"
+                    if not (pkg == "solvers" and py_file.name == "fallback.py"):
+                        for forb in phase5_quantum_mods:
+                            assert not mod_name.startswith(forb), f"{py_file} imports forbidden {mod_name}"
 
     # Verify EpisodeMetrics exposes all 35 + 10 fields
     assert len(fields(EpisodeMetrics)) == 45

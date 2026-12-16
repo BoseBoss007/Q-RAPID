@@ -1,6 +1,6 @@
 # Design Review R1 — Allocation Model, QUBO Builder, and Ising Mapping
 
-- **Status:** Awaiting human sign-off (Revised per review feedback; Phase 0 & Phase 1 complete)
+- **Status:** Human sign-off recorded (Revised per review feedback; Phase 0 & Phase 1 complete)
 - **Plan References:** §5.1–§5.3, §5.6–§5.9, §9.1–§9.4, §14.1, §14.3–§14.4, §14.6, §20 (Gate 3)
 
 ---
@@ -174,6 +174,6 @@ All four golden vectors and edge-case specs are stored in `tests/golden/r1_golde
   1. In slack-encoded capacity instances, `κ = 2` is not covered by the pairwise Lemma; Gate 3 measures and records empirical exactness rates on slack instances in `docs/FINDINGS.md` and verifies offline tuning behaviour without modifying tests.
   2. `build_instance` caps windows at `N_w ≤ 4` jobs, so each backend has at most `4` candidate jobs in a window, yielding at most `2^{N_w} ≤ 2^4 = 16` **subsets** to inspect in `capacity_pairwise_is_exact` (cheap and exact).
 
-- **Decision:** `PENDING` *(Human must set `PROCEED` or `REVISE` before Phase 3 coding starts)*
-- **Reviewer:** `<human>`
-- **Date:** `<YYYY-MM-DD>`
+- **Decision:** `PROCEED` *(Human-approved; Phase 3 remains gated on Phase 2 completion and `make gate-2` passing)*
+- **Reviewer:** Human-approved by repository owner
+- **Date:** `2026-12-16`
